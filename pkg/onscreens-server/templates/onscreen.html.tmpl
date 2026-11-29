@@ -145,6 +145,9 @@
   }
   .lb-score, .lb-user { white-space: nowrap; }
   .lb-score { text-align: right; }
+  /* The board's row count varies, so it hangs from the top of its browser
+     source; centered, a short board floats partway down the box. */
+  #root[data-name="leaderboard"] { align-items: flex-start; }
   /* Reply onscreen (RenderAsHTML): a command's answer on a platform with no
      chat to post it to. A dark card keeps it legible over any footage; the
      asker's name leads in an accent color so a viewer can spot their own. Three
