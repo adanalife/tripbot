@@ -128,7 +128,17 @@ func (su sessionUser) IsMod() bool {
 // the alias, state shortcut, or misspelling as the viewer wrote it — which the
 // command_run event keeps when it differs from the canonical trigger.
 func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *users.User, params []string) {
-	incChatCommandCounter(cmd.Trigger)
+	// A message with no bang ("hi", "where is this", "no audio") was said to
+	// the room, and the bot answering it doesn't make it a command: it is
+	// conversation, which the chat log already holds, so it counts as no
+	// command and leaves no command_run. findCommand hands back a banged typed
+	// for every form that addresses the bot ("! miles", "1miles", a lone "help").
+	organic := !strings.HasPrefix(typed, "!")
+	if organic {
+		ctx = context.WithValue(ctx, organicKey{}, true)
+	} else {
+		incChatCommandCounter(cmd.Trigger)
+	}
 	if ok, refused := cmd.checkAccess(ctx, a.platform(), sessionUser{a.Cfg, a.Sessions, user}, func(m string) { a.Reply(ctx, m) }); !ok {
 		a.recordRefusal(ctx, events.CommandRefusal{
 			Username: user.Username,
@@ -156,7 +166,7 @@ func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *us
 	cmd.Handler(ctx, user, params)
 	instrumentation.ChatCommandDuration.Observe(cmd.Trigger, time.Since(start).Seconds())
 
-	if *refused {
+	if *refused || organic {
 		return
 	}
 	if typed == cmd.Trigger {
@@ -170,6 +180,10 @@ func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *us
 		Detail:   *detail,
 	})
 }
+
+// organicKey marks a dispatch of a bangless message: chat the bot answered,
+// which leaves no command_run and no command_refused.
+type organicKey struct{}
 
 // runDetailKey carries the per-dispatch slot setRunDetail fills with what a
 // handler answered, for the command_run row.
@@ -203,11 +217,26 @@ func withReplyParent(ctx context.Context, messageID string) context.Context {
 	return context.WithValue(ctx, replyParentKey{}, messageID)
 }
 
+// askerKey carries the display name of the chatter a dispatch is answering, so
+// App.Reply can credit them on the reply overlay.
+type askerKey struct{}
+
+func withAsker(ctx context.Context, username string) context.Context {
+	return context.WithValue(ctx, askerKey{}, username)
+}
+
 // Reply posts msg as a reply to the message ctx is answering — the inbound
 // line HandleMessage stashed — or as a plain Say when ctx carries none: a timed
 // job, a test, or a platform whose inbound has no message ids. Handlers reach
 // chat through this so a viewer can tell which answer is theirs.
+//
+// Where the platform has no chat to post to, an answer to a chatter also goes
+// to the reply overlay. Chat still gets it: the send drops, but the console
+// mirror in front of it is how the answer reaches the admin console.
 func (a *App) Reply(ctx context.Context, msg string) {
+	if asker, ok := ctx.Value(askerKey{}).(string); ok && a.repliesOnScreen {
+		a.Onscreens.ShowReply(ctx, asker, strings.TrimPrefix(msg, "/me "))
+	}
 	if parent, ok := ctx.Value(replyParentKey{}).(string); ok {
 		a.Chat.Reply(parent, msg)
 		return
@@ -276,7 +305,7 @@ func (a *App) recordRefusal(ctx context.Context, r events.CommandRefusal) {
 	if refused, ok := ctx.Value(refusalMarkKey{}).(*bool); ok {
 		*refused = true
 	}
-	if a.Events == nil {
+	if a.Events == nil || ctx.Value(organicKey{}) != nil {
 		return
 	}
 	// Current() is the cached notion of what's playing — no I/O, because a
@@ -414,8 +443,9 @@ func (a *App) findCommand(message string) (*Command, string, []string) {
 		// spaceless variant: "!gotowyoming" is a registered trigger with its
 		// first param glued on. Runs after the fuzzy pass so a close
 		// misspelling ("!gotoo") stays a typo of !goto rather than becoming
-		// "!goto o".
-		if cmd, rest := a.splitSpaceless(command); cmd != nil {
+		// "!goto o". Only a state name counts as the glued-on param:
+		// "!staterequest" is an unknown command, not "!state request".
+		if cmd, rest := a.splitSpaceless(command); cmd != nil && stateGuessParams("!"+rest, params) != nil {
 			slog.Info("split spaceless command", "text", command, "command", cmd.Trigger)
 			return cmd, command, append([]string{rest}, params...)
 		}
@@ -526,11 +556,19 @@ func (a *App) runCommand(ctx context.Context, user *users.User, message string) 
 	// which differs from the canonical trigger the dispatch span records under
 	// chat.command, and it is set even when nothing resolves — which is how a
 	// trace shows a typo'd command going nowhere.
+	cmd, typed, params := a.findCommand(message)
+
+	// A leading "1" is only an unshifted "!" when it lands on a command the
+	// bot has: "1location" is, "1st time here" is someone talking to the room
+	// and leaves no trace as a command.
+	if cmd == nil && strings.HasPrefix(strings.TrimSpace(message), "1") && a.unindexedCommand(command) == nil {
+		return
+	}
+
 	if strings.HasPrefix(command, "!") {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("chat.command.typed", command))
 	}
 
-	cmd, typed, params := a.findCommand(message)
 	if cmd != nil {
 		a.dispatch(ctx, cmd, typed, user, params)
 		return
@@ -679,7 +717,7 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 	user := a.chatUser(ctx, msg.User, msg.UserID)
 	user.Moderator = msg.Moderator
 	user.Broadcaster = msg.Broadcaster
-	a.runCommand(withReplyParent(ctx, msg.MessageID), user, msg.Text)
+	a.runCommand(withAsker(withReplyParent(ctx, msg.MessageID), msg.User), user, msg.Text)
 }
 
 // chatUser resolves a sender to the user the command path runs as.
