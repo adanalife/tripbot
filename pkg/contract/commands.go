@@ -58,6 +58,11 @@ var (
 		{"fraction", numType(), true},
 		{"label", strType(), false},
 	}
+	replyShowFields = []field{
+		{"emitted_at", dateType(), true},
+		{"username", strType(), true},
+		{"msg", strType(), true},
+	}
 	locationUpdateFields = []field{
 		{"emitted_at", dateType(), true},
 		{"location", strType(), true},
@@ -103,6 +108,7 @@ var commandEnvelopeFields = map[string][]field{
 	"TimewarpShow":    timewarpShowFields,
 	"LeaderboardShow": leaderboardShowFields,
 	"GaugeShow":       gaugeShowFields,
+	"ReplyShow":       replyShowFields,
 	"LocationData":    locationUpdateFields,
 	"RotatorConfig":   rotatorConfigFields,
 	"Command":         commandFields,
@@ -120,7 +126,7 @@ func commandSubject(overlay, verb, schemaTitle string, fields []field) orderedOb
 }
 
 // commandsContract builds the full onscreens command registry in stable on-disk
-// order, grouped by overlay (show before hide), then the passive location feed.
+// order, grouped by overlay (show before hide), then the reply overlay and the feeds.
 func commandsContract() orderedObject {
 	return orderedObject{
 		{"_comment", commandsComment},
@@ -134,6 +140,7 @@ func commandsContract() orderedObject {
 			{"timewarp_hide", commandSubject("timewarp", "hide", "Command", commandFields)},
 			{"gps_show", commandSubject("gps", "show", "Command", commandFields)},
 			{"gps_hide", commandSubject("gps", "hide", "Command", commandFields)},
+			{"reply_show", commandSubject("reply", "show", "ReplyShow", replyShowFields)},
 			{"minimap_show", commandSubject("minimap", "show", "Command", commandFields)},
 			{"minimap_hide", commandSubject("minimap", "hide", "Command", commandFields)},
 			{"gauge_show", commandSubject("gauge", "show", "GaugeShow", gaugeShowFields)},

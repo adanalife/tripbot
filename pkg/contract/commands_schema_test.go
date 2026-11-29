@@ -25,6 +25,7 @@ func TestCommandsSchemaMatchesStructs(t *testing.T) {
 		"TimewarpShow":    reflect.TypeOf(oe.TimewarpShow{}),
 		"LeaderboardShow": reflect.TypeOf(oe.LeaderboardShow{}),
 		"GaugeShow":       reflect.TypeOf(oe.GaugeShow{}),
+		"ReplyShow":       reflect.TypeOf(oe.ReplyShow{}),
 		"LocationData":    reflect.TypeOf(oe.LocationData{}),
 		"RotatorConfig":   reflect.TypeOf(oe.RotatorConfig{}),
 		"Command":         reflect.TypeOf(oe.Command{}),
