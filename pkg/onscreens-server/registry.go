@@ -10,8 +10,15 @@ const (
 	SlugRightMessage = "right-message"
 	SlugTimewarp     = "timewarp"
 	SlugGPS          = "gps"
-	SlugReply        = "reply"
-	SlugMinimap      = "minimap"
+	// SlugUnderConstruction renders a static full-screen slate that sits
+	// *beneath* the dashcam video in the OBS scene stack: it becomes visible
+	// only when the dashcam source has no frames to composite (playout
+	// restart, RTSP drop). It has no *Onscreen state and no show/hide — the
+	// scene layering is the visibility mechanism — so it appears in the
+	// render registry but not in all().
+	SlugUnderConstruction = "under-construction"
+	SlugReply             = "reply"
+	SlugMinimap           = "minimap"
 )
 
 // Snapshot returns a fresh map of every registered onscreen keyed by slug.
