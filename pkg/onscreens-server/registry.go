@@ -15,6 +15,7 @@ const (
 	// with the same freshness the corner rotators use.
 	SlugWeather = "weather"
 	SlugMinimap = "minimap"
+	SlugReply   = "reply"
 )
 
 // Snapshot returns a fresh map of every registered onscreen keyed by slug.
@@ -32,6 +33,7 @@ func (s *Server) all() map[string]*Onscreen {
 		SlugRightMessage: s.RightRotator,
 		SlugTimewarp:     s.Timewarp,
 		SlugGPS:          s.GPS,
+		SlugReply:        s.Reply,
 		SlugMinimap:      s.Minimap,
 	}
 }
