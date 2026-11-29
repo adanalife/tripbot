@@ -12,6 +12,7 @@ const (
 	SlugGPS          = "gps"
 	SlugReply        = "reply"
 	SlugMinimap      = "minimap"
+	SlugGasGauge     = "gas-gauge"
 )
 
 // Snapshot returns a fresh map of every registered onscreen keyed by slug.
@@ -31,6 +32,7 @@ func (s *Server) all() map[string]*Onscreen {
 		SlugGPS:          s.GPS,
 		SlugReply:        s.Reply,
 		SlugMinimap:      s.Minimap,
+		SlugGasGauge:     s.GasGauge,
 	}
 }
 
