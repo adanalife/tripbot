@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -713,6 +714,37 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// A second "do it now" while the first is still reaching OBS returns without
+// touching OBS: the switch is already landing, and applying it again would
+// restart the bed the first tap just started.
+func TestApplyNow_SecondTapMidApplyDoesNotApplyAgain(t *testing.T) {
+	switchDelay = time.Hour
+	t.Cleanup(func() { switchDelay = 0 })
+
+	o := &gatedOBS{entered: make(chan struct{}), release: make(chan struct{})}
+	s := NewStore(o, CarHum, shareDir(t, 3), "twitch")
+	ctx := context.Background()
+	if err := s.SetStation(ctx, "lofi"); err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan error, 1)
+	go func() { first <- s.ApplyNow(ctx) }()
+	<-o.entered // the first tap is now inside its OBS call
+	if err := s.ApplyNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(o.release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if n := o.calls.Load(); n != 1 {
+		t.Errorf("OBS was told to switch %d times, want 1", n)
+	}
+	if _, pending := s.Pending(); pending {
+		t.Error("the switch still reads as pending after landing")
+	}
+}
+
 // The reason the delay exists: a mis-click corrected inside the window lands
 // once, on the correction. Queueing both would play the mistake for a moment,
 // which on a live stream is the disruption being avoided.
@@ -771,14 +803,15 @@ func TestSchedule_ReportsThePendingTuneWithoutClaimingIt(t *testing.T) {
 		t.Error("the pending station is being reported as the live one")
 	}
 
-	// Wait on the pending flag, not the bed. applyPending records the station,
-	// switches the bed, and only then clears pending — so the cleared flag is the
-	// one signal that the whole tune has landed. Waiting on the bed instead
-	// asserts inside the window between the bed moving and the flag clearing,
-	// which fails a store that is working correctly.
+	// Wait on the bed and the pending flag together. applyPending records the
+	// station, then switches the bed inside its OBS call, and Pending already
+	// reads false for the length of that call — so the flag alone goes false
+	// before the bed has moved, and the bed alone can't tell a landed tune from
+	// one still waiting.
 	waitFor(t, "the tune to land", func() bool {
 		_, pending := s.Pending()
-		return !pending
+		bed, _ := s.Current()
+		return !pending && bed == Radio
 	})
 	if got := s.Station(); got != "lofi" {
 		t.Errorf("station = %q after the tune landed, want lofi", got)
@@ -1061,9 +1094,11 @@ type gatedOBS struct {
 	fakeOBS
 	entered, release chan struct{}
 	once             sync.Once
+	calls            atomic.Int32
 }
 
 func (g *gatedOBS) SetNetwork(ctx context.Context, input, url string) error {
+	g.calls.Add(1)
 	g.once.Do(func() {
 		close(g.entered)
 		<-g.release
