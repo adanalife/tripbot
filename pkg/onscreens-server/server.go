@@ -60,6 +60,10 @@ type Server struct {
 	// for one overlay, not state every overlay has.
 	timewarpNoBackground atomic.Bool
 
+	// weatherUntil is the Unix-nano end of a !weather turn, which shows the
+	// weather overlay outside its schedule (see weatherOnTurn).
+	weatherUntil atomic.Int64
+
 	// middleExpiry is the pending auto-hide for the middle text, when the show
 	// that set it asked for one. Held so the next show can cancel it —
 	// otherwise the previous message's timer hides the new one early.

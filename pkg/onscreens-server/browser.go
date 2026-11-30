@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"time"
 
 	rot "github.com/adanalife/tripbot/pkg/rotator"
 	"github.com/gorilla/mux"
@@ -97,6 +98,11 @@ var onscreenRegistry = map[string]onscreenStyle{
 	SlugGPS: {
 		Name: SlugGPS, IsImage: true,
 	},
+	SlugWeather: {
+		// Server emits the icon and the temperature as HTML (see weatherView).
+		Name: SlugWeather, FontCSS: `"Trebuchet MS", sans-serif`, FontSizePx: 28, ColorCSS: "#ffffff", DropShadow: true,
+		RenderAsHTML: true,
+	},
 	SlugReply: {
 		// Server emits the card's HTML (see renderReply). Sized to read over
 		// video rather than inside the bottom strip the other text sits in.
@@ -164,6 +170,8 @@ func (s *Server) onscreensStateHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		out[slug] = view
 	}
+	now := time.Now()
+	out[SlugWeather] = weatherView(liveLocation.snapshot(now), s.weatherOnTurn(now))
 	// Last, so no overlay added to out above escapes it.
 	if s.cfg.IsProduction() {
 		hideUngraduated(out)

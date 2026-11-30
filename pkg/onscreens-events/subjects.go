@@ -94,6 +94,12 @@ func MinimapHideSubject(env, platform string) string {
 func GaugeShowSubject(env, platform string) string { return subject(env, platform, "gauge", "show") }
 func GaugeHideSubject(env, platform string) string { return subject(env, platform, "gauge", "hide") }
 
+// WeatherShowSubject puts the weather overlay up for a turn out of schedule
+// (!weather). It carries no data: the overlay draws from the location feed.
+func WeatherShowSubject(env, platform string) string {
+	return subject(env, platform, "weather", "show")
+}
+
 // LocationUpdateSubject carries the currently-playing clip's location + date
 // from tripbot to onscreens-server, which caches it and feeds it into the
 // rotators. On a bot-less YouTube stream the rotators surface this in place of

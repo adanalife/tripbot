@@ -145,6 +145,9 @@
   }
   .lb-score, .lb-user { white-space: nowrap; }
   .lb-score { text-align: right; }
+  /* Weather onscreen (RenderAsHTML): the condition's icon sits a step larger
+     than the temperature beside it. weatherView emits the markup. */
+  .wx-icon { font-size: 1.4em; vertical-align: -0.1em; }
   /* Gas gauge (RenderAsHTML): an E-to-F bar with an optional caption.
      renderGasGauge emits the markup and sets the fill's width. */
   .gas { display: inline-flex; align-items: center; gap: 0.45em; font-weight: bold; }

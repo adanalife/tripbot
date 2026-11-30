@@ -10,9 +10,13 @@ const (
 	SlugRightMessage = "right-message"
 	SlugTimewarp     = "timewarp"
 	SlugGPS          = "gps"
-	SlugReply        = "reply"
-	SlugMinimap      = "minimap"
-	SlugGasGauge     = "gas-gauge"
+	// SlugWeather has no *Onscreen behind it: state.json derives it from the
+	// location feed's cached $weather (see weatherView), so it shows and hides
+	// with the same freshness the corner rotators use.
+	SlugWeather  = "weather"
+	SlugReply    = "reply"
+	SlugMinimap  = "minimap"
+	SlugGasGauge = "gas-gauge"
 )
 
 // Snapshot returns a fresh map of every registered onscreen keyed by slug.

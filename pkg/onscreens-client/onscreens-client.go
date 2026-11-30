@@ -145,6 +145,12 @@ func (c *Client) ShowGPSImage(ctx context.Context, dur time.Duration) error {
 	return nil
 }
 
+// ShowWeather puts the weather overlay up for one turn, outside its schedule.
+func (c *Client) ShowWeather(ctx context.Context) error {
+	c.publish(ctx, oe.WeatherShowSubject(c.env, c.platform), oe.Command{Envelope: oe.NewEnvelope()})
+	return nil
+}
+
 func (c *Client) HideGPSImage(ctx context.Context) error {
 	c.publish(ctx, oe.GPSHideSubject(c.env, c.platform), oe.Command{Envelope: oe.NewEnvelope()})
 	return nil
