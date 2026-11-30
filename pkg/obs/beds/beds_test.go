@@ -803,14 +803,15 @@ func TestSchedule_ReportsThePendingTuneWithoutClaimingIt(t *testing.T) {
 		t.Error("the pending station is being reported as the live one")
 	}
 
-	// Wait on the pending flag, not the bed. applyPending records the station,
-	// switches the bed, and only then clears pending — so the cleared flag is the
-	// one signal that the whole tune has landed. Waiting on the bed instead
-	// asserts inside the window between the bed moving and the flag clearing,
-	// which fails a store that is working correctly.
+	// Wait on the bed and the pending flag together. applyPending records the
+	// station, then switches the bed inside its OBS call, and Pending already
+	// reads false for the length of that call — so the flag alone goes false
+	// before the bed has moved, and the bed alone can't tell a landed tune from
+	// one still waiting.
 	waitFor(t, "the tune to land", func() bool {
 		_, pending := s.Pending()
-		return !pending
+		bed, _ := s.Current()
+		return !pending && bed == Radio
 	})
 	if got := s.Station(); got != "lofi" {
 		t.Errorf("station = %q after the tune landed, want lofi", got)

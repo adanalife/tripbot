@@ -53,6 +53,11 @@ var (
 		{"title", strType(), true},
 		{"rows", arrayType(arrayType(strType())), true},
 	}
+	gaugeShowFields = []field{
+		{"emitted_at", dateType(), true},
+		{"fraction", numType(), true},
+		{"label", strType(), false},
+	}
 	replyShowFields = []field{
 		{"emitted_at", dateType(), true},
 		{"username", strType(), true},
@@ -102,6 +107,7 @@ var commandEnvelopeFields = map[string][]field{
 	"MiddleShow":      middleShowFields,
 	"TimewarpShow":    timewarpShowFields,
 	"LeaderboardShow": leaderboardShowFields,
+	"GaugeShow":       gaugeShowFields,
 	"ReplyShow":       replyShowFields,
 	"LocationData":    locationUpdateFields,
 	"RotatorConfig":   rotatorConfigFields,
@@ -137,6 +143,8 @@ func commandsContract() orderedObject {
 			{"reply_show", commandSubject("reply", "show", "ReplyShow", replyShowFields)},
 			{"minimap_show", commandSubject("minimap", "show", "Command", commandFields)},
 			{"minimap_hide", commandSubject("minimap", "hide", "Command", commandFields)},
+			{"gauge_show", commandSubject("gauge", "show", "GaugeShow", gaugeShowFields)},
+			{"gauge_hide", commandSubject("gauge", "hide", "Command", commandFields)},
 			{"location_update", commandSubject("location", "update", "LocationData", locationUpdateFields)},
 			{"rotator_config", commandSubject("rotator", "config", "RotatorConfig", rotatorConfigFields)},
 		}},
