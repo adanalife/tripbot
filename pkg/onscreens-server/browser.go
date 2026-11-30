@@ -170,7 +170,8 @@ func (s *Server) onscreensStateHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		out[slug] = view
 	}
-	out[SlugWeather] = weatherView(liveLocation.snapshot(time.Now()))
+	now := time.Now()
+	out[SlugWeather] = weatherView(liveLocation.snapshot(now), now)
 	// Last, so no overlay added to out above escapes it.
 	if s.cfg.IsProduction() {
 		hideUngraduated(out)

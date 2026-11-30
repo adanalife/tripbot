@@ -17,19 +17,28 @@ func TestWeatherView(t *testing.T) {
 		"Unknown conditions, 71°F":     {Content: "Unknown conditions, 71°F", IsShowing: true},
 		"Thunderstorm with hail, 34°F": {Content: `<span class="wx-icon">⛈️</span> 34°F`, IsShowing: true},
 	}
+	onTurn := time.Date(2026, 11, 30, 12, 5, 10, 0, time.UTC)
 	for desc, want := range cases {
-		if got := weatherView(rot.Vars{"weather": desc}); got != want {
+		if got := weatherView(rot.Vars{"weather": desc}, onTurn); got != want {
 			t.Errorf("weatherView(%q) = %+v, want %+v", desc, got, want)
 		}
 	}
-	if got := weatherView(nil); got.IsShowing {
+	if got := weatherView(nil, onTurn); got.IsShowing {
 		t.Errorf("weatherView(nil) shows: %+v", got)
+	}
+	offTurn := onTurn.Add(weatherShowFor)
+	if got := weatherView(rot.Vars{"weather": "Partly cloudy, 71°F"}, offTurn); got.IsShowing {
+		t.Errorf("weatherView shows outside its turn at %s: %+v", offTurn, got)
 	}
 }
 
 // state.json carries the weather overlay while the clip data is fresh and
 // hides it once the feed has gone quiet past locationDataTTL.
 func TestStateHandlerWeather(t *testing.T) {
+	// Always on turn, so the read below doesn't depend on the wall clock.
+	every, showFor := weatherEvery, weatherShowFor
+	weatherShowFor = weatherEvery
+	t.Cleanup(func() { weatherEvery, weatherShowFor = every, showFor })
 	s := newTestServer(t)
 	read := func() onscreenView {
 		t.Helper()
