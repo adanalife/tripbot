@@ -18,15 +18,23 @@ var (
 	weatherShowFor = 30 * time.Second
 )
 
+// weatherOnTurn reports whether the weather overlay may show at now: inside its
+// scheduled window, or inside a turn a !weather opened.
+func (s *Server) weatherOnTurn(now time.Time) bool {
+	return now.Sub(now.Truncate(weatherEvery)) < weatherShowFor || now.UnixNano() < s.weatherUntil.Load()
+}
+
+// showWeatherUntil opens a !weather turn that lasts until t.
+func (s *Server) showWeatherUntil(t time.Time) { s.weatherUntil.Store(t.UnixNano()) }
+
 // weatherView renders the clip's conditions as the weather overlay: the
 // condition's icon beside the temperature, from the location feed's cached
 // "Partly cloudy, 71°F". Hidden while there is no fresh reading, which is also
 // what a clip with no GPS fix or a stopped feed leaves behind. A description
-// without an icon shows whole, as text. Outside its turn (see weatherEvery)
-// it is hidden.
-func weatherView(vars rot.Vars, now time.Time) onscreenView {
+// without an icon shows whole, as text. Hidden too when it isn't onTurn.
+func weatherView(vars rot.Vars, onTurn bool) onscreenView {
 	desc := vars["weather"]
-	if desc == "" || now.Sub(now.Truncate(weatherEvery)) >= weatherShowFor {
+	if desc == "" || !onTurn {
 		return onscreenView{}
 	}
 	icon := weather.Icon(desc)

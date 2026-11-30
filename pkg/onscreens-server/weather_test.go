@@ -17,18 +17,46 @@ func TestWeatherView(t *testing.T) {
 		"Unknown conditions, 71°F":     {Content: "Unknown conditions, 71°F", IsShowing: true},
 		"Thunderstorm with hail, 34°F": {Content: `<span class="wx-icon">⛈️</span> 34°F`, IsShowing: true},
 	}
-	onTurn := time.Date(2026, 11, 30, 12, 5, 10, 0, time.UTC)
 	for desc, want := range cases {
-		if got := weatherView(rot.Vars{"weather": desc}, onTurn); got != want {
+		if got := weatherView(rot.Vars{"weather": desc}, true); got != want {
 			t.Errorf("weatherView(%q) = %+v, want %+v", desc, got, want)
 		}
 	}
-	if got := weatherView(nil, onTurn); got.IsShowing {
+	if got := weatherView(nil, true); got.IsShowing {
 		t.Errorf("weatherView(nil) shows: %+v", got)
 	}
-	offTurn := onTurn.Add(weatherShowFor)
-	if got := weatherView(rot.Vars{"weather": "Partly cloudy, 71°F"}, offTurn); got.IsShowing {
-		t.Errorf("weatherView shows outside its turn at %s: %+v", offTurn, got)
+	if got := weatherView(rot.Vars{"weather": "Partly cloudy, 71°F"}, false); got.IsShowing {
+		t.Errorf("weatherView shows off its turn: %+v", got)
+	}
+}
+
+// The overlay is on turn for weatherShowFor at the top of each weatherEvery,
+// and for weatherShowFor after a !weather wherever that lands.
+func TestWeatherOnTurn(t *testing.T) {
+	s := newTestServer(t)
+	top := time.Date(2026, 11, 30, 12, 5, 0, 0, time.UTC)
+	mid := top.Add(weatherEvery / 2)
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"top of the window", top, true},
+		{"last moment of the turn", top.Add(weatherShowFor - time.Nanosecond), true},
+		{"turn over", top.Add(weatherShowFor), false},
+		{"mid-window", mid, false},
+	} {
+		if got := s.weatherOnTurn(tc.at); got != tc.want {
+			t.Errorf("%s: weatherOnTurn(%s) = %v, want %v", tc.name, tc.at, got, tc.want)
+		}
+	}
+
+	s.showWeatherUntil(mid.Add(weatherShowFor))
+	if !s.weatherOnTurn(mid) {
+		t.Error("a !weather turn doesn't show the overlay mid-window")
+	}
+	if s.weatherOnTurn(mid.Add(weatherShowFor)) {
+		t.Error("a !weather turn outlasts weatherShowFor")
 	}
 }
 

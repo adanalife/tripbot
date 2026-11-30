@@ -342,6 +342,7 @@ func (a *App) weatherCmd(ctx context.Context, user *users.User, _ []string) {
 		a.Reply(ctx, "I couldn't fetch the weather for this spot, sorry!")
 		return
 	}
+	a.Onscreens.ShowWeather(ctx)
 	a.Reply(ctx, desc)
 }
 

@@ -15,6 +15,7 @@ type Onscreens interface {
 	ShowMiddleText(ctx context.Context, msg string) error
 	ShowTimewarp(ctx context.Context, username string, noBackground bool) error
 	ShowReply(ctx context.Context, username, msg string) error
+	ShowWeather(ctx context.Context) error
 }
 
 // realOnscreens delegates to a constructed *onscreensClient.Client. The
@@ -41,4 +42,7 @@ func (r realOnscreens) ShowTimewarp(ctx context.Context, username string, noBack
 }
 func (r realOnscreens) ShowReply(ctx context.Context, username, msg string) error {
 	return r.c.ShowReply(ctx, username, msg)
+}
+func (r realOnscreens) ShowWeather(ctx context.Context) error {
+	return r.c.ShowWeather(ctx)
 }

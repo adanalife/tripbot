@@ -93,8 +93,8 @@ var (
 		{"right", objectSchema("RotatorCorner", rotatorCornerFields), true},
 		{"rare_message", strType(), false},
 	}
-	// commandFields is the bare envelope shared by every hide plus gps.show and
-	// minimap.show —
+	// commandFields is the bare envelope shared by every hide plus gps.show,
+	// minimap.show and weather.show —
 	// the pkg/onscreens-events Command type (no data beyond the envelope).
 	commandFields = []field{
 		{"emitted_at", dateType(), true},
@@ -145,6 +145,7 @@ func commandsContract() orderedObject {
 			{"minimap_hide", commandSubject("minimap", "hide", "Command", commandFields)},
 			{"gauge_show", commandSubject("gauge", "show", "GaugeShow", gaugeShowFields)},
 			{"gauge_hide", commandSubject("gauge", "hide", "Command", commandFields)},
+			{"weather_show", commandSubject("weather", "show", "Command", commandFields)},
 			{"location_update", commandSubject("location", "update", "LocationData", locationUpdateFields)},
 			{"rotator_config", commandSubject("rotator", "config", "RotatorConfig", rotatorConfigFields)},
 		}},
