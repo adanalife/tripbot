@@ -95,8 +95,9 @@ func setBrowserURL(client *goobs.Client, name, url string) error {
 // merge leaves the source's `input` (network URL) field untouched, so the
 // station it names survives the detour and is still readable at startup. Used
 // by the audio-fallback watchdog to swap the background-audio source onto the
-// local Car Hum bed when the radio is unreachable, and by the bed store to play
-// album tracks. file must exist inside the OBS container.
+// radio's local fallback (an album track, or the car hum when the album has no
+// tracks) when the radio is unreachable, and by the bed store to play album
+// tracks. file must exist inside the OBS container.
 //
 // loop must be true for a bed that has to stay audible on its own: the radio
 // source ships with looping unset (a radio stream doesn't loop), so without
