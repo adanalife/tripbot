@@ -6,6 +6,11 @@
 # ghcr.io/adanalife/mirror/<image>:<tag>; this weekly copy keeps those mutable
 # tags tracking upstream (security patches, point releases).
 #
+# Prefer tags without a Debian codename (golang:1.26, python:3.13-slim): they
+# follow upstream's default Debian release, so a new Debian stable arrives via
+# this refresh. Dependabot never proposes a codename change (bookworm→trixie),
+# only version bumps within the same suffix.
+#
 # Adding a new base image: push the first copy (`crane copy <src> <dst>` from
 # any authed machine), make the package public in the org packages UI, grant
 # this repo write access under the package's "Manage Actions access", and add
@@ -27,11 +32,13 @@ jobs:
     with:
       images: |
         docker.io/golang:1.26-bookworm ghcr.io/adanalife/mirror/golang:1.26-bookworm
+        docker.io/golang:1.26 ghcr.io/adanalife/mirror/golang:1.26
         docker.io/ubuntu:24.04 ghcr.io/adanalife/mirror/ubuntu:24.04
         docker.io/ubuntu:26.04 ghcr.io/adanalife/mirror/ubuntu:26.04
         docker.io/migrate/migrate:4 ghcr.io/adanalife/mirror/migrate:4
         docker.io/pgvector/pgvector:pg16 ghcr.io/adanalife/mirror/pgvector:pg16
         docker.io/python:3.13-slim-bookworm ghcr.io/adanalife/mirror/python:3.13-slim-bookworm
+        docker.io/python:3.13-slim ghcr.io/adanalife/mirror/python:3.13-slim
         docker.io/python:3.14-slim ghcr.io/adanalife/mirror/python:3.14-slim
     secrets:
       DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
