@@ -19,7 +19,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION} -X main.sha=${SHA}" -o /out/onscreens-server ./cmd/onscreens-server
 
 # Runtime: minimal Ubuntu 24.04 matching the tripbot/obs containers
-FROM ghcr.io/adanalife/mirror/ubuntu:24.04
+FROM ghcr.io/adanalife/mirror/ubuntu:26.04
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
