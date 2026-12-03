@@ -40,5 +40,6 @@ jobs:
         docker.io/python:3.13-slim-bookworm ghcr.io/adanalife/mirror/python:3.13-slim-bookworm
         docker.io/python:3.13-slim-trixie ghcr.io/adanalife/mirror/python:3.13-slim-trixie
         docker.io/python:3.14-slim ghcr.io/adanalife/mirror/python:3.14-slim
+        docker.io/python:3.14-slim-trixie ghcr.io/adanalife/mirror/python:3.14-slim-trixie
     secrets:
       DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
