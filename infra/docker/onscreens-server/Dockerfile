@@ -5,7 +5,7 @@
 # embedded in the binary (pkg/onscreens-server), so the runtime needs no assets.
 
 # Builder: produce a static binary with Go 1.26
-FROM ghcr.io/adanalife/mirror/golang:1.26-bookworm AS builder
+FROM ghcr.io/adanalife/mirror/golang:1.26-trixie AS builder
 
 WORKDIR /src
 
