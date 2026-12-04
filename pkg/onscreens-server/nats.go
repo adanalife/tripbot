@@ -198,7 +198,6 @@ func (s *Server) handleTimewarpShow(m *nats.Msg) {
 	var ev oe.TimewarpShow
 	if err := json.Unmarshal(m.Data, &ev); err != nil {
 		slog.Error("nats: decode timewarp.show", "err", err, "subject", m.Subject)
-		return
 	}
 	s.timewarpNoBackground.Store(ev.NoBackground)
 	s.Timewarp.ShowFor(ev.Username, timewarpDuration)

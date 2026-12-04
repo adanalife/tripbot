@@ -151,6 +151,22 @@ func TestHandleTimewarpShow_NoUsername(t *testing.T) {
 	}
 }
 
+// The video has already jumped by the time this arrives, so a body that won't
+// decode still gets its warp — uncredited.
+func TestHandleTimewarpShow_MalformedBody(t *testing.T) {
+	s := &Server{Timewarp: newTimewarp()}
+	s.handleTimewarpShow(&nats.Msg{
+		Subject: "tripbot.test.onscreens.timewarp.show",
+		Data:    []byte(`not json`),
+	})
+	if !s.Timewarp.IsShowing() {
+		t.Error("Timewarp.IsShowing = false, want true")
+	}
+	if s.Timewarp.Content() != "" {
+		t.Errorf("Timewarp.Content = %q, want empty", s.Timewarp.Content())
+	}
+}
+
 func TestHandleTimewarpHide(t *testing.T) {
 	s := &Server{Timewarp: newTimewarp()}
 	s.Timewarp.ShowFor("Timewarp!", timewarpDuration)
