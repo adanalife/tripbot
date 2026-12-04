@@ -9,6 +9,13 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.19.1] — 2026-12-04
+
+### Fixes
+
+- The `obs_background_audio_on_fallback` help text names the radio's real fallback — the album, or the car hum when the album has no tracks — and says it reads 1 from boot until the station first answers. ([#1867](https://github.com/adanalife/tripbot/pull/1867))
+- The timewarp overlay still plays, uncredited, when its command arrives with a body that won't decode. ([#1868](https://github.com/adanalife/tripbot/pull/1868))
+
 ## [v6.19.0] — 2026-11-30
 
 ### Onscreens
