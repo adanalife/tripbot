@@ -1,5 +1,5 @@
 # Builder: produce a static-ish tripbot binary with Go 1.26
-FROM ghcr.io/adanalife/mirror/golang:1.26-bookworm AS builder
+FROM ghcr.io/adanalife/mirror/golang:1.26-trixie AS builder
 
 WORKDIR /src
 
