@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/gateway"
 	"github.com/adanalife/tripbot/pkg/video"
 )
 
@@ -14,12 +15,21 @@ type noopTwitch struct{}
 
 func (noopTwitch) FollowedAt(string) (time.Time, bool) { return time.Time{}, false }
 
+func (noopTwitch) Profile(string) (gateway.UserProfile, bool) { return gateway.UserProfile{}, false }
+
 // recordingTwitch captures FollowedAt lookups and returns a staged result so
 // tests can assert both the username queried and the rendered reply.
 type recordingTwitch struct {
 	Result  time.Time
 	OK      bool
 	Lookups []string
+
+	ProfileResult gateway.UserProfile
+	ProfileOK     bool
+}
+
+func (r *recordingTwitch) Profile(string) (gateway.UserProfile, bool) {
+	return r.ProfileResult, r.ProfileOK
 }
 
 func (r *recordingTwitch) FollowedAt(username string) (time.Time, bool) {

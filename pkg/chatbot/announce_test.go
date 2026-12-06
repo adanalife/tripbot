@@ -8,9 +8,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
+	"github.com/adanalife/tripbot/pkg/gateway"
 	"github.com/adanalife/tripbot/pkg/video"
 )
 
@@ -69,6 +71,48 @@ func TestAnnounceNewFollower_RecordsFollowEvent(t *testing.T) {
 	}
 	if rec.Follows[0] != "viewer1" {
 		t.Errorf("follow username = %q, want viewer1", rec.Follows[0])
+	}
+}
+
+// The follow event carries who the follower is when the platform says: a zero
+// follower count is sent as zero, and no profile sends none of the fields.
+func TestAnnounceNewFollower_EventCarriesProfile(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	created := time.Date(2019, 3, 2, 10, 0, 0, 0, time.UTC)
+	app.Twitch = &recordingTwitch{
+		ProfileOK:     true,
+		ProfileResult: gateway.UserProfile{Followers: 0, CreatedAt: created, BroadcasterType: "affiliate"},
+	}
+	emitted := captureSubscriberEvents(t)
+
+	app.AnnounceNewFollower("Viewer1")
+
+	evs := emitted()
+	if len(evs) != 1 {
+		t.Fatalf("emitted %d subscriber events, want 1", len(evs))
+	}
+	ev := evs[0]
+	if ev.Followers == nil || *ev.Followers != 0 {
+		t.Errorf("Followers = %v, want a present 0", ev.Followers)
+	}
+	if ev.AccountCreatedAt != "2019-03-02T10:00:00Z" || ev.BroadcasterType != "affiliate" {
+		t.Errorf("profile fields = %q / %q", ev.AccountCreatedAt, ev.BroadcasterType)
+	}
+}
+
+func TestAnnounceNewFollower_NoProfileSendsTheBareEvent(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	app.Twitch = &recordingTwitch{}
+	emitted := captureSubscriberEvents(t)
+
+	app.AnnounceNewFollower("viewer1")
+
+	evs := emitted()
+	if len(evs) != 1 || evs[0].Username != "viewer1" {
+		t.Fatalf("events = %+v, want one follow naming viewer1", evs)
+	}
+	if evs[0].Followers != nil || evs[0].AccountCreatedAt != "" || evs[0].BroadcasterType != "" {
+		t.Errorf("event carries profile fields with no profile: %+v", evs[0])
 	}
 }
 

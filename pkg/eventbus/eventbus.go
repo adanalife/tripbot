@@ -664,7 +664,8 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 // line for every kind, plus a large celebratory banner for the sub kinds. Kind
 // selects the treatment and which of the optional fields carry meaning:
 //
-//	follow → username
+//	follow → username, and the follower's profile when the platform gave one:
+//	         followers, account_created_at, broadcaster_type
 //	sub    → username, tier
 //	gift   → username (the gifter, or "" when is_anonymous), tier, gift_count
 //	resub  → username, tier, months (cumulative), streak, message
@@ -685,7 +686,12 @@ type SubscriberEvent struct {
 	GiftCount   int    `json:"gift_count,omitempty"`   // subs gifted in this event (gift)
 	IsAnonymous bool   `json:"is_anonymous,omitempty"` // anonymous gifter (gift)
 	Message     string `json:"message,omitempty"`      // resub message text (resub)
-	EmittedAt   string `json:"emitted_at"`
+	// Followers is how many accounts follow the actor's own channel (follow).
+	// A pointer because zero is an answer: nil means the profile wasn't read.
+	Followers        *int   `json:"followers,omitempty"`
+	AccountCreatedAt string `json:"account_created_at,omitempty"` // RFC 3339; when the actor's account was made (follow)
+	BroadcasterType  string `json:"broadcaster_type,omitempty"`   // "affiliate" | "partner"; empty for an ordinary account (follow)
+	EmittedAt        string `json:"emitted_at"`
 }
 
 // SubscriberEventSubject returns the subscribe/publish subject for subscriber
