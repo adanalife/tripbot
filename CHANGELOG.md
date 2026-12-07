@@ -9,6 +9,16 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.20.0] — 2026-12-07
+
+### Chatbot
+
+- The follow event sent to the console carries the new follower's own follower count, account creation date and creator tier, read from the gateway's `/v1/users/{login}/profile`. A gateway without that route leaves the event as it was. ([#1874](https://github.com/adanalife/tripbot/pull/1874))
+
+### Deploy / Infra
+
+- tripbot Deployments roll with `Recreate`, so a rollout never runs two pods on one platform and the old pod's un-banked lifetime miles are no longer overwritten by the new one. ([#1837](https://github.com/adanalife/tripbot/pull/1837))
+
 ## [v6.19.1] — 2026-12-04
 
 ### Fixes
