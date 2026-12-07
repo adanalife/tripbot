@@ -14,19 +14,31 @@ import (
 
 // AnnounceNewFollower says a thank-you to a new follower in chat, logs a
 // follow event (the durable rows behind "followers gained"), and publishes a
-// follow event to the console. Wired from pkg/eventsub on channel.follow v2
-// events.
+// follow event to the console, carrying the follower's public profile when the
+// platform gives one. Wired from pkg/eventsub on channel.follow v2 events.
 func (a *App) AnnounceNewFollower(username string) {
 	a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
 	instrumentation.Announcements.Inc(a.Platform, "follow")
 	if err := a.Events.Follow(context.Background(), username); err != nil {
 		slog.ErrorContext(context.Background(), "error creating follow event", "err", err)
 	}
-	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, eventbus.SubscriberEvent{
+	ev := eventbus.SubscriberEvent{
 		Platform: a.Platform,
 		Kind:     "follow",
 		Username: username,
-	})
+	}
+	// The profile is read last, so a slow lookup delays only the console's
+	// copy. shortcut: looks up the lowercased display name, which is the login
+	// for all but localized names; pass the event's login through if those
+	// followers matter.
+	if p, ok := a.Twitch.Profile(strings.ToLower(username)); ok {
+		ev.Followers = &p.Followers
+		ev.BroadcasterType = p.BroadcasterType
+		if !p.CreatedAt.IsZero() {
+			ev.AccountCreatedAt = p.CreatedAt.UTC().Format(time.RFC3339)
+		}
+	}
+	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, ev)
 }
 
 // AnnounceSubscriber says a thank-you to a new subscriber, gives every

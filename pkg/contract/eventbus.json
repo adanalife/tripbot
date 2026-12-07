@@ -142,6 +142,16 @@
           "message": {
             "type": "string"
           },
+          "followers": {
+            "type": "integer"
+          },
+          "account_created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "broadcaster_type": {
+            "type": "string"
+          },
           "emitted_at": {
             "type": "string",
             "format": "date-time"
