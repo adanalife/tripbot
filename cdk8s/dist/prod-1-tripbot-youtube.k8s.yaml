@@ -62,6 +62,8 @@ spec:
   selector:
     matchLabels:
       app: tripbot-youtube
+  strategy:
+    type: Recreate
   template:
     metadata:
       annotations:
@@ -91,7 +93,7 @@ spec:
                 optional: true
             - secretRef:
                 name: tripbot-youtube-creds
-          image: adanalife/tripbot:6.19.1
+          image: adanalife/tripbot:6.20.0
           imagePullPolicy: IfNotPresent
           livenessProbe:
             httpGet:
@@ -142,7 +144,7 @@ spec:
                 name: tripbot-youtube-config
             - secretRef:
                 name: tripbot-database-creds
-          image: adanalife/tripbot-migrate:6.19.1
+          image: adanalife/tripbot-migrate:6.20.0
           imagePullPolicy: IfNotPresent
           name: migrate
           resources:
@@ -196,7 +198,7 @@ spec:
       containers:
         - args:
             - manifest
-            - adanalife/tripbot:6.19.1
+            - adanalife/tripbot:6.20.0
           image: gcr.io/go-containerregistry/crane:v0.21.7
           name: image-gate
           resources:
