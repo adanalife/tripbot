@@ -351,7 +351,7 @@ func TestRun_TokenRejection(t *testing.T) {
 	}
 }
 
-// Cancelling the context is the shutdown path: Run must return promptly, and
+// Canceling the context is the shutdown path: Run must return promptly, and
 // with nil, rather than hold the socket open. The library itself returns nil or
 // "use of closed network connection" depending on which of its goroutines
 // notices the cancellation first. The cancel lands mid-round, so this also
