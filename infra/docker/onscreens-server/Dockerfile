@@ -18,7 +18,7 @@ ARG SHA=unknown
 COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION} -X main.sha=${SHA}" -o /out/onscreens-server ./cmd/onscreens-server
 
-# Runtime: minimal Ubuntu 24.04 matching the tripbot/obs containers
+# Runtime: minimal Ubuntu 26.04 matching the tripbot container
 FROM ghcr.io/adanalife/mirror/ubuntu:26.04
 
 RUN apt-get update \
