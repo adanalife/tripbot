@@ -182,6 +182,9 @@ var (
 		{"followers", intType(), false},
 		{"account_created_at", dateType(), false},
 		{"broadcaster_type", strType(), false},
+		{"miles", numType(), false},
+		{"guesses", intType(), false},
+		{"guesses_correct", intType(), false},
 		{"emitted_at", dateType(), true},
 	}
 	viewerCountFields = []field{

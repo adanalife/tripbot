@@ -13,6 +13,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/gateway"
+	"github.com/adanalife/tripbot/pkg/users"
 	"github.com/adanalife/tripbot/pkg/video"
 )
 
@@ -100,6 +101,24 @@ func TestAnnounceNewFollower_EventCarriesProfile(t *testing.T) {
 	}
 }
 
+// A follower the bot already knows arrives with their miles and guess record.
+func TestAnnounceNewFollower_EventCarriesMilesAndGuesses(t *testing.T) {
+	app, _, rec := subAnnounceApp(t)
+	app.Sessions = &recordingSessions{FindResult: users.User{ID: 1, Username: "viewer1"}, Miles: 12.5}
+	rec.GuessTotal, rec.GuessCorrect = 9, 4
+	emitted := captureSubscriberEvents(t)
+
+	app.AnnounceNewFollower("Viewer1")
+
+	evs := emitted()
+	if len(evs) != 1 {
+		t.Fatalf("emitted %d subscriber events, want 1", len(evs))
+	}
+	if ev := evs[0]; ev.Miles != 12.5 || ev.Guesses != 9 || ev.GuessesCorrect != 4 {
+		t.Errorf("miles/guesses = %v / %d / %d, want 12.5 / 9 / 4", ev.Miles, ev.Guesses, ev.GuessesCorrect)
+	}
+}
+
 func TestAnnounceNewFollower_NoProfileSendsTheBareEvent(t *testing.T) {
 	app, _, _ := subAnnounceApp(t)
 	app.Twitch = &recordingTwitch{}
@@ -111,7 +130,8 @@ func TestAnnounceNewFollower_NoProfileSendsTheBareEvent(t *testing.T) {
 	if len(evs) != 1 || evs[0].Username != "viewer1" {
 		t.Fatalf("events = %+v, want one follow naming viewer1", evs)
 	}
-	if evs[0].Followers != nil || evs[0].AccountCreatedAt != "" || evs[0].BroadcasterType != "" {
+	if evs[0].Followers != nil || evs[0].AccountCreatedAt != "" || evs[0].BroadcasterType != "" ||
+		evs[0].Miles != 0 || evs[0].Guesses != 0 {
 		t.Errorf("event carries profile fields with no profile: %+v", evs[0])
 	}
 }

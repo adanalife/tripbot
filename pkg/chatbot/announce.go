@@ -31,13 +31,20 @@ func (a *App) AnnounceNewFollower(username string) {
 	// copy. shortcut: looks up the lowercased display name, which is the login
 	// for all but localized names; pass the event's login through if those
 	// followers matter.
-	if p, ok := a.Twitch.Profile(strings.ToLower(username)); ok {
+	login := strings.ToLower(username)
+	if p, ok := a.Twitch.Profile(login); ok {
 		ev.Followers = &p.Followers
 		ev.BroadcasterType = p.BroadcasterType
 		if !p.CreatedAt.IsZero() {
 			ev.AccountCreatedAt = p.CreatedAt.UTC().Format(time.RFC3339)
 		}
 	}
+	// What the follower has already done here: a viewer the bot has never
+	// seen has no row, and sends neither field.
+	if u, err := a.Sessions.Find(context.Background(), login); err == nil {
+		ev.Miles = a.Sessions.CurrentMiles(context.Background(), u)
+	}
+	ev.Guesses, ev.GuessesCorrect = a.Events.GuessRecord(context.Background(), a.Platform, login)
 	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, ev)
 }
 

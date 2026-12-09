@@ -152,6 +152,15 @@
           "broadcaster_type": {
             "type": "string"
           },
+          "miles": {
+            "type": "number"
+          },
+          "guesses": {
+            "type": "integer"
+          },
+          "guesses_correct": {
+            "type": "integer"
+          },
           "emitted_at": {
             "type": "string",
             "format": "date-time"
