@@ -666,6 +666,8 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 //
 //	follow → username, and the follower's profile when the platform gave one:
 //	         followers, account_created_at, broadcaster_type
+//	         and their history on this channel when they have one:
+//	         miles, guesses, guesses_correct
 //	sub    → username, tier
 //	gift   → username (the gifter, or "" when is_anonymous), tier, gift_count
 //	resub  → username, tier, months (cumulative), streak, message
@@ -688,10 +690,13 @@ type SubscriberEvent struct {
 	Message     string `json:"message,omitempty"`      // resub message text (resub)
 	// Followers is how many accounts follow the actor's own channel (follow).
 	// A pointer because zero is an answer: nil means the profile wasn't read.
-	Followers        *int   `json:"followers,omitempty"`
-	AccountCreatedAt string `json:"account_created_at,omitempty"` // RFC 3339; when the actor's account was made (follow)
-	BroadcasterType  string `json:"broadcaster_type,omitempty"`   // "affiliate" | "partner"; empty for an ordinary account (follow)
-	EmittedAt        string `json:"emitted_at"`
+	Followers        *int    `json:"followers,omitempty"`
+	AccountCreatedAt string  `json:"account_created_at,omitempty"` // RFC 3339; when the actor's account was made (follow)
+	BroadcasterType  string  `json:"broadcaster_type,omitempty"`   // "affiliate" | "partner"; empty for an ordinary account (follow)
+	Miles            float32 `json:"miles,omitempty"`              // the actor's lifetime miles on this channel (follow)
+	Guesses          int64   `json:"guesses,omitempty"`            // answerable state guesses the actor has made (follow)
+	GuessesCorrect   int64   `json:"guesses_correct,omitempty"`    // how many of Guesses were right (follow)
+	EmittedAt        string  `json:"emitted_at"`
 }
 
 // SubscriberEventSubject returns the subscribe/publish subject for subscriber
