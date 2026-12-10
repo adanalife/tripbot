@@ -125,7 +125,7 @@ func newLeftRotator(cfg *c.OnscreensServerConfig, cfgCopy rot.Config) *rotator {
 // newRightRotator builds the right corner. No rare message — that easter egg is
 // the left corner's.
 //
-// This is the tighter corner of the two: its grey-box underlay is 369px against
+// This is the tighter corner of the two: its gray-box underlay is 369px against
 // the left's 564px (rot.BudgetFor), so its lines have to be shorter to avoid
 // shrinking to the font floor and wrapping to a second line.
 func newRightRotator(cfg *c.OnscreensServerConfig, cfgCopy rot.Config) *rotator {
