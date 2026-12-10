@@ -658,11 +658,12 @@ func (s *Store) ApplyNow(ctx context.Context) error {
 }
 
 // Pending reports the switch waiting to land, if there is one. false means what
-// the store reports is what OBS is playing.
+// the store reports is what OBS is playing, so a switch inside its OBS call
+// still counts: its station is recorded before OBS plays it.
 func (s *Store) Pending() (Switch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending == nil || s.landing {
+	if s.pending == nil {
 		return Switch{}, false
 	}
 	return *s.pending, true
