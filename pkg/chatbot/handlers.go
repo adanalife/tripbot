@@ -225,6 +225,10 @@ func withReplyParent(ctx context.Context, messageID string) context.Context {
 // App.Reply can credit them on the reply overlay.
 type askerKey struct{}
 
+// noRepliesKey marks a non-mod's command run while the no-replies switch is
+// on, so Reply stays silent for it.
+type noRepliesKey struct{}
+
 func withAsker(ctx context.Context, username string) context.Context {
 	return context.WithValue(ctx, askerKey{}, username)
 }
@@ -237,7 +241,14 @@ func withAsker(ctx context.Context, username string) context.Context {
 // Where the platform has no chat to post to, an answer to a chatter also goes
 // to the reply overlay. Chat still gets it: the send drops, but the console
 // mirror in front of it is how the answer reaches the admin console.
+//
+// A ctx marked by the no-replies switch sends nothing, overlay included: the
+// overlay is that platform's reply, and moving a flood onto it would put the
+// flood on the broadcast.
 func (a *App) Reply(ctx context.Context, msg string) {
+	if ctx.Value(noRepliesKey{}) != nil {
+		return
+	}
 	if asker, ok := ctx.Value(askerKey{}).(string); ok && a.repliesOnScreen {
 		a.Onscreens.ShowReply(ctx, asker, strings.TrimPrefix(msg, "/me "))
 	}
@@ -586,6 +597,9 @@ func (a *App) runCommand(ctx context.Context, user *users.User, message string) 
 	}
 	if !mod && !a.admitCommand(ctx, user.Username, time.Now()) {
 		return
+	}
+	if !mod && a.emergency(ctx, noRepliesFlagKey) {
+		ctx = context.WithValue(ctx, noRepliesKey{}, true)
 	}
 
 	if cmd != nil {

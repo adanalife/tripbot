@@ -9,7 +9,8 @@ FROM (VALUES
     ('emergency.follower_gate', 'Emergency switch: commands marked follower-only refuse viewers who have not followed. Permanent kill switch.'),
     ('emergency.quiet_follows', 'Emergency switch: new follows are still recorded, but the bot does not thank them in chat. Permanent kill switch.'),
     ('emergency.user_cooldown', 'Emergency switch: each viewer but a mod or the broadcaster gets one command per 10 seconds; the rest are dropped with no reply and no event row. Permanent kill switch.'),
-    ('emergency.command_budget', 'Emergency switch: caps commands from everyone but mods and the broadcaster at 30 per rolling minute on each platform; the rest are dropped with no reply and no event row. Permanent kill switch.')
+    ('emergency.command_budget', 'Emergency switch: caps commands from everyone but mods and the broadcaster at 30 per rolling minute on each platform; the rest are dropped with no reply and no event row. Permanent kill switch.'),
+    ('emergency.no_replies', 'Emergency switch: commands from everyone but mods and the broadcaster still run and still show on screen, but the bot does not answer them in chat or on the reply overlay. Permanent kill switch.')
 ) AS f(key, description)
 CROSS JOIN (VALUES ('twitch'), ('youtube'), ('facebook'), ('instagram'), ('tiktok')) AS p(platform)
 ON CONFLICT (key, platform) DO NOTHING;

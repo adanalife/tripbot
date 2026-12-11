@@ -227,6 +227,8 @@ const (
 	// commandBudgetFlagKey caps non-mod commands at channelBudget per
 	// channelBudgetWindow.
 	commandBudgetFlagKey = "emergency.command_budget"
+	// noRepliesFlagKey runs non-mods' commands without answering them.
+	noRepliesFlagKey = "emergency.no_replies"
 )
 
 // emergency reads one of the emergency switches.

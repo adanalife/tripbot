@@ -121,6 +121,35 @@ func TestRunCommand_CommandBudgetSwitch(t *testing.T) {
 	}
 }
 
+// No-replies runs a viewer's command (its event row lands) without answering,
+// on chat or the reply overlay; a mod is still answered. Off, the viewer is.
+func TestRunCommand_NoRepliesSwitch(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		app := newTestApp(video.Video{})
+		app.repliesOnScreen = true
+		chat := &recordingChat{}
+		rec := &recordingEvents{}
+		ons := &recordingOnscreens{}
+		app.Chat, app.Events, app.Onscreens = chat, rec, ons
+		app.Flags = &recordingFlags{Set: map[string]bool{noRepliesFlagKey: on}}
+
+		ctx := withAsker(context.Background(), "viewer")
+		app.runCommand(ctx, newTestUser("viewer"), "!help")
+
+		want := map[bool]int{true: 0, false: 1}[on]
+		if len(chat.Says) != want || len(ons.Calls) != want {
+			t.Errorf("no-replies %v: says=%v overlay=%v, want %d each", on, chat.Says, ons.Calls, want)
+		}
+		if len(rec.Runs) != 1 {
+			t.Errorf("no-replies %v: runs = %d, want the command to still run", on, len(rec.Runs))
+		}
+		app.runCommand(context.Background(), &users.User{Username: "amod", Moderator: true}, "!help")
+		if len(chat.Says) != want+1 {
+			t.Errorf("no-replies %v: a mod got %d replies, want 1", on, len(chat.Says)-want)
+		}
+	}
+}
+
 // The follower gate refuses a non-follower only while its switch is on.
 func TestDispatch_FollowerGateSwitch(t *testing.T) {
 	for _, on := range []bool{true, false} {
