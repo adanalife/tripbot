@@ -2,6 +2,7 @@ package chatbot
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -76,6 +77,47 @@ func TestRunCommand_UserCooldownSwitch(t *testing.T) {
 	}
 	if !f.cooledDown("a", now.Add(userCooldown)) || len(f.lastCmd) != 1 {
 		t.Errorf("after a window: map = %v, want only the fresh stamp", f.lastCmd)
+	}
+}
+
+// The channel budget admits channelBudget viewer commands a window and drops
+// the rest silently; mods are exempt and spend none of it. Off, all run.
+func TestRunCommand_CommandBudgetSwitch(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		app := newTestApp(video.Video{})
+		chat := &recordingChat{}
+		rec := &recordingEvents{}
+		app.Chat, app.Events = chat, rec
+		app.Flags = &recordingFlags{Set: map[string]bool{commandBudgetFlagKey: on}}
+
+		mod := &users.User{Username: "amod", Moderator: true}
+		app.runCommand(context.Background(), mod, "!help")
+		for i := range channelBudget + 1 {
+			app.runCommand(context.Background(), newTestUser(fmt.Sprintf("viewer%d", i)), "!help")
+		}
+		app.runCommand(context.Background(), newTestUser("late"), "!nope")
+		app.runCommand(context.Background(), mod, "!help")
+
+		want := map[bool]int{true: channelBudget + 2, false: channelBudget + 3}[on]
+		if len(chat.Says) != want {
+			t.Errorf("budget %v: says = %d, want %d", on, len(chat.Says), want)
+		}
+		if wantRefusals := map[bool]int{true: 0, false: 1}[on]; len(rec.Refusals) != wantRefusals {
+			t.Errorf("budget %v: refusals = %+v, want %d", on, rec.Refusals, wantRefusals)
+		}
+	}
+
+	// The window rolls: a full budget frees up once its oldest stamp ages out.
+	var f floodGuard
+	now := time.Now()
+	for range channelBudget {
+		f.withinBudget(now)
+	}
+	if f.withinBudget(now.Add(channelBudgetWindow - time.Second)) {
+		t.Error("budget admitted a command inside a full window")
+	}
+	if !f.withinBudget(now.Add(channelBudgetWindow)) {
+		t.Error("budget still full after the window rolled")
 	}
 }
 

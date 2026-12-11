@@ -224,6 +224,9 @@ const (
 	quietFollowsFlagKey = "emergency.quiet_follows"
 	// userCooldownFlagKey lets each non-mod run one command per userCooldown.
 	userCooldownFlagKey = "emergency.user_cooldown"
+	// commandBudgetFlagKey caps non-mod commands at channelBudget per
+	// channelBudgetWindow.
+	commandBudgetFlagKey = "emergency.command_budget"
 )
 
 // emergency reads one of the emergency switches.
