@@ -547,7 +547,8 @@ func fuzzyStateName(guess string) string {
 func (a *App) runCommand(ctx context.Context, user *users.User, message string) {
 	// Checked before any lookup so a flood of viewer commands costs no reply,
 	// no event row, and no on-screen effect.
-	if !(sessionUser{u: user}).IsMod() && a.emergency(ctx, modsOnlyFlagKey) {
+	mod := sessionUser{u: user}.IsMod()
+	if !mod && a.emergency(ctx, modsOnlyFlagKey) {
 		return
 	}
 	// parse for otel span attribute (only set for !-prefixed commands)
@@ -576,6 +577,15 @@ func (a *App) runCommand(ctx context.Context, user *users.User, message string) 
 
 	if strings.HasPrefix(command, "!") {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("chat.command.typed", command))
+	}
+
+	// Plain chat that resolves to nothing does nothing below, so it spends no
+	// cooldown or budget.
+	if cmd == nil && !strings.HasPrefix(command, "!") {
+		return
+	}
+	if !mod && !a.admitCommand(ctx, user.Username, time.Now()) {
+		return
 	}
 
 	if cmd != nil {

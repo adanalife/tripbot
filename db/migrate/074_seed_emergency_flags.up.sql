@@ -7,7 +7,8 @@ SELECT f.key, p.platform, f.description, FALSE, NULL
 FROM (VALUES
     ('emergency.commands_mods_only', 'Emergency switch: drops every chat command from anyone but a mod or the broadcaster, with no reply and no event row. Chat lines are still recorded. Permanent kill switch.'),
     ('emergency.follower_gate', 'Emergency switch: commands marked follower-only refuse viewers who have not followed. Permanent kill switch.'),
-    ('emergency.quiet_follows', 'Emergency switch: new follows are still recorded, but the bot does not thank them in chat. Permanent kill switch.')
+    ('emergency.quiet_follows', 'Emergency switch: new follows are still recorded, but the bot does not thank them in chat. Permanent kill switch.'),
+    ('emergency.user_cooldown', 'Emergency switch: each viewer but a mod or the broadcaster gets one command per 10 seconds; the rest are dropped with no reply and no event row. Permanent kill switch.')
 ) AS f(key, description)
 CROSS JOIN (VALUES ('twitch'), ('youtube'), ('facebook'), ('instagram'), ('tiktok')) AS p(platform)
 ON CONFLICT (key, platform) DO NOTHING;

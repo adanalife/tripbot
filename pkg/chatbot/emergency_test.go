@@ -3,6 +3,7 @@ package chatbot
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/users"
@@ -33,6 +34,48 @@ func TestRunCommand_ModsOnlySwitch(t *testing.T) {
 		} else if len(chat.Says) == 0 || len(rec.Refusals) != 1 {
 			t.Errorf("off: says=%v refusals=%v, want a reply and the unknown-command refusal", chat.Says, rec.Refusals)
 		}
+	}
+}
+
+// The user cooldown lets a viewer's first command through and drops a quick
+// second one silently, leaving other viewers and mods alone. Off, both run.
+func TestRunCommand_UserCooldownSwitch(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		app := newTestApp(video.Video{})
+		chat := &recordingChat{}
+		rec := &recordingEvents{}
+		app.Chat, app.Events = chat, rec
+		app.Flags = &recordingFlags{Set: map[string]bool{userCooldownFlagKey: on}}
+
+		app.runCommand(context.Background(), newTestUser("spammer"), "!help")
+		app.runCommand(context.Background(), newTestUser("spammer"), "!help")
+		app.runCommand(context.Background(), newTestUser("spammer"), "!nope")
+		app.runCommand(context.Background(), newTestUser("spammer"), "nice stream")
+
+		want := map[bool]int{true: 1, false: 2}[on]
+		if len(chat.Says) != want || len(rec.Runs) != want {
+			t.Errorf("cooldown %v: says=%d runs=%d, want %d each", on, len(chat.Says), len(rec.Runs), want)
+		}
+		if wantRefusals := map[bool]int{true: 0, false: 1}[on]; len(rec.Refusals) != wantRefusals {
+			t.Errorf("cooldown %v: refusals = %+v, want %d", on, rec.Refusals, wantRefusals)
+		}
+		app.runCommand(context.Background(), newTestUser("someoneelse"), "!help")
+		app.runCommand(context.Background(), &users.User{Username: "amod", Moderator: true}, "!help")
+		app.runCommand(context.Background(), &users.User{Username: "amod", Moderator: true}, "!help")
+		if len(chat.Says) != want+3 {
+			t.Errorf("cooldown %v: another viewer and a mod got %d replies, want 3", on, len(chat.Says)-want)
+		}
+	}
+
+	// Stamps older than the window are swept, so unique chatters can't grow
+	// the map without bound.
+	var f floodGuard
+	now := time.Now()
+	for _, u := range []string{"a", "b", "c"} {
+		f.cooledDown(u, now)
+	}
+	if !f.cooledDown("a", now.Add(userCooldown)) || len(f.lastCmd) != 1 {
+		t.Errorf("after a window: map = %v, want only the fresh stamp", f.lastCmd)
 	}
 }
 

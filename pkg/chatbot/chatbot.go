@@ -154,6 +154,9 @@ type App struct {
 	// someone else's answer is the thing being measured.
 	lastRevealMu sync.Mutex
 	lastReveal   reveal
+
+	// flood holds the limiter state for the emergency rate-limit switches.
+	flood floodGuard
 }
 
 // reveal is one answer-naming command: who, which, when, and the state it
@@ -219,6 +222,8 @@ const (
 	followerGateFlagKey = "emergency.follower_gate"
 	// quietFollowsFlagKey records new follows without the chat thank-you.
 	quietFollowsFlagKey = "emergency.quiet_follows"
+	// userCooldownFlagKey lets each non-mod run one command per userCooldown.
+	userCooldownFlagKey = "emergency.user_cooldown"
 )
 
 // emergency reads one of the emergency switches.
