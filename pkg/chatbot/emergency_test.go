@@ -150,6 +150,33 @@ func TestRunCommand_NoRepliesSwitch(t *testing.T) {
 	}
 }
 
+// Skip-chat-log keeps ordinary chat out of chat_lines while a command's line
+// is still stored and the command still runs. Off, every line is stored.
+func TestHandleMessage_SkipChatLogSwitch(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		app := newTestApp(video.Video{})
+		app.Platform = platformYouTube // no login step, so no database
+		app.indexCommands()
+		chat := &recordingChat{}
+		rec := &recordingEvents{}
+		app.Chat, app.Events = chat, rec
+		app.Flags = &recordingFlags{Set: map[string]bool{skipChatLogFlagKey: on}}
+
+		app.HandleMessage(context.Background(), IncomingMessage{User: "viewer", Text: "nice stream"})
+		app.HandleMessage(context.Background(), IncomingMessage{User: "viewer", Text: "!help"})
+
+		if want := map[bool]int{true: 1, false: 2}[on]; len(rec.Lines) != want {
+			t.Errorf("skip %v: chat lines = %+v, want %d", on, rec.Lines, want)
+		}
+		if len(rec.Lines) == 0 || rec.Lines[len(rec.Lines)-1].Text != "!help" {
+			t.Errorf("skip %v: the command's line was not stored: %+v", on, rec.Lines)
+		}
+		if len(chat.Says) != 1 {
+			t.Errorf("skip %v: says = %v, want the command answered", on, chat.Says)
+		}
+	}
+}
+
 // The follower gate refuses a non-follower only while its switch is on.
 func TestDispatch_FollowerGateSwitch(t *testing.T) {
 	for _, on := range []bool{true, false} {

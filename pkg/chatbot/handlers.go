@@ -720,8 +720,16 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 		a.ChatCounter.Add()
 	}
 
+	// The skip-chat-log switch keeps ordinary chat (anything not addressed to
+	// the bot with a bang) out of the log and chat_lines; the bus copy below
+	// still goes out for the console's chat pane.
+	skipLog := a.emergency(ctx, skipChatLogFlagKey) &&
+		!strings.HasPrefix(normalizeCommandPrefix(strings.TrimSpace(msg.Text)), "!")
+
 	// emit chat line to Loki via OTel
-	mylog.ChatMsg(msg.User, a.Cfg.ChannelName, msg.Text)
+	if !skipLog {
+		mylog.ChatMsg(msg.User, a.Cfg.ChannelName, msg.Text)
+	}
 
 	// mirror the chat line onto the event bus so live consumers (the admin
 	// panel's chat pane) see it. Original-case username + text, matching the
@@ -743,7 +751,9 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 	}
 	a.stampAiring(&line)
 	eventbus.EmitChatMessage(ctx, a.Cfg.Environment, line)
-	a.recordChat(ctx, line)
+	if !skipLog {
+		a.recordChat(ctx, line)
+	}
 
 	// resolve the sender, then run any command. The original casing goes
 	// through: runCommand folds only the trigger token for matching.

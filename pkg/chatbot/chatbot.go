@@ -229,6 +229,8 @@ const (
 	commandBudgetFlagKey = "emergency.command_budget"
 	// noRepliesFlagKey runs non-mods' commands without answering them.
 	noRepliesFlagKey = "emergency.no_replies"
+	// skipChatLogFlagKey stops logging and storing ordinary chat lines.
+	skipChatLogFlagKey = "emergency.skip_chat_log"
 )
 
 // emergency reads one of the emergency switches.
