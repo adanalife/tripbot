@@ -709,7 +709,7 @@ var _ chatUser = sessionUser{}
 func TestCheckAccess_NoRestrictions(t *testing.T) {
 	cmd := &Command{Trigger: "!test"}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for unrestricted command")
 	}
 	if said != "" {
@@ -718,13 +718,9 @@ func TestCheckAccess_NoRestrictions(t *testing.T) {
 }
 
 func TestCheckAccess_RequiresFollow_NonFollower(t *testing.T) {
-	prev := followerGatingEnabled
-	followerGatingEnabled = true
-	t.Cleanup(func() { followerGatingEnabled = prev })
-
 	cmd := &Command{Trigger: "!test", RequiresFollow: true}
 	var said string
-	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{follower: false}, func(msg string) { said = msg })
+	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, true, &fakeUser{follower: false}, func(msg string) { said = msg })
 	if ok {
 		t.Error("expected false for non-follower")
 	}
@@ -739,13 +735,9 @@ func TestCheckAccess_RequiresFollow_NonFollower(t *testing.T) {
 }
 
 func TestCheckAccess_RequiresFollow_Follower(t *testing.T) {
-	prev := followerGatingEnabled
-	followerGatingEnabled = true
-	t.Cleanup(func() { followerGatingEnabled = prev })
-
 	cmd := &Command{Trigger: "!test", RequiresFollow: true}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{follower: true}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, true, &fakeUser{follower: true}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for follower")
 	}
 	if said != "" {
@@ -754,13 +746,9 @@ func TestCheckAccess_RequiresFollow_Follower(t *testing.T) {
 }
 
 func TestCheckAccess_RequiresFollow_GatingDisabled(t *testing.T) {
-	prev := followerGatingEnabled
-	followerGatingEnabled = false
-	t.Cleanup(func() { followerGatingEnabled = prev })
-
 	cmd := &Command{Trigger: "!test", RequiresFollow: true}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{follower: false}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{follower: false}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for non-follower when gating disabled")
 	}
 	if said != "" {
@@ -771,7 +759,7 @@ func TestCheckAccess_RequiresFollow_GatingDisabled(t *testing.T) {
 func TestCheckAccess_RequiresSubscriber_NonSubscriber(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresSubscriber: true}
 	var said string
-	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{subscriber: false}, func(msg string) { said = msg })
+	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{subscriber: false}, func(msg string) { said = msg })
 	if ok {
 		t.Error("expected false for non-subscriber")
 	}
@@ -786,7 +774,7 @@ func TestCheckAccess_RequiresSubscriber_NonSubscriber(t *testing.T) {
 func TestCheckAccess_RequiresSubscriber_Subscriber(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresSubscriber: true}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{subscriber: true}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{subscriber: true}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for subscriber")
 	}
 	if said != "" {
@@ -800,7 +788,7 @@ func TestCheckAccess_RequiresSubscriber_PlatformWithoutSubscribers(t *testing.T)
 	cmd := &Command{Trigger: "!test", RequiresSubscriber: true}
 	for _, platform := range []string{platformTikTok, platformInstagram, platformYouTube, "kick"} {
 		var said string
-		if ok, _ := cmd.checkAccess(context.Background(), platform, &fakeUser{subscriber: false}, func(msg string) { said = msg }); !ok {
+		if ok, _ := cmd.checkAccess(context.Background(), platform, false, &fakeUser{subscriber: false}, func(msg string) { said = msg }); !ok {
 			t.Errorf("%s: expected the subscriber gate to be skipped", platform)
 		}
 		if said != "" {
@@ -814,7 +802,7 @@ func TestCheckAccess_RequiresSubscriber_PlatformWithoutSubscribers(t *testing.T)
 func TestCheckAccess_RequiresAdmin_NonAdmin(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresAdmin: true}
 	var said string
-	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{admin: false}, func(msg string) { said = msg })
+	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{admin: false}, func(msg string) { said = msg })
 	if ok {
 		t.Error("expected false for non-admin")
 	}
@@ -829,7 +817,7 @@ func TestCheckAccess_RequiresAdmin_NonAdmin(t *testing.T) {
 func TestCheckAccess_RequiresAdmin_AdminDeniedMsg(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresAdmin: true, AdminDeniedMsg: "Nice try bucko"}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{admin: false}, func(msg string) { said = msg }); ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{admin: false}, func(msg string) { said = msg }); ok {
 		t.Error("expected false for non-admin")
 	}
 	if said != "Nice try bucko" {
@@ -840,7 +828,7 @@ func TestCheckAccess_RequiresAdmin_AdminDeniedMsg(t *testing.T) {
 func TestCheckAccess_RequiresAdmin_Admin(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresAdmin: true, AdminDeniedMsg: "Nice try bucko"}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{admin: true}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{admin: true}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for admin")
 	}
 	if said != "" {
@@ -947,7 +935,7 @@ func TestCheckAccess_RequiresMod(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var said string
-			ok, refused := cmd.checkAccess(context.Background(), platformTwitch, tc.user, func(msg string) { said = msg })
+			ok, refused := cmd.checkAccess(context.Background(), platformTwitch, false, tc.user, func(msg string) { said = msg })
 			if ok != tc.want {
 				t.Errorf("ok = %v, want %v", ok, tc.want)
 			}

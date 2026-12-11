@@ -1,0 +1,1 @@
+Three emergency switches for a chat flood, all off by default and flipped from the admin console's flags list: `emergency.commands_mods_only` silently drops commands from everyone but mods, `emergency.follower_gate` turns on the follower-only command gate (replacing a compile-time toggle), and `emergency.quiet_follows` records new follows without the chat thank-you.

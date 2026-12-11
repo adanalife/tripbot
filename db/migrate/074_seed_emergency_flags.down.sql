@@ -1,0 +1,1 @@
+DELETE FROM feature_flags WHERE key IN ('emergency.commands_mods_only', 'emergency.follower_gate', 'emergency.quiet_follows');

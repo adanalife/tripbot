@@ -67,9 +67,12 @@ type chatUser interface {
 // a RequiresSubscriber command runs ungated — bounded there by the v1 allowlist
 // instead.
 //
+// The follower gate applies only when followGate is set (the
+// emergency.follower_gate switch).
+//
 // The admin and mod gates are silent unless the command sets AdminDeniedMsg,
 // where the follower and subscriber gates always explain themselves.
-func (cmd *Command) checkAccess(ctx context.Context, platform string, user chatUser, say func(string)) (ok bool, refused string) {
+func (cmd *Command) checkAccess(ctx context.Context, platform string, followGate bool, user chatUser, say func(string)) (ok bool, refused string) {
 	if cmd.RequiresAdmin && !user.IsAdmin() {
 		if cmd.AdminDeniedMsg != "" {
 			say(cmd.AdminDeniedMsg)
@@ -82,7 +85,7 @@ func (cmd *Command) checkAccess(ctx context.Context, platform string, user chatU
 		}
 		return false, events.RefusedModGate
 	}
-	if followerGatingEnabled && cmd.RequiresFollow && !user.HasCommandAvailable(ctx) {
+	if followGate && cmd.RequiresFollow && !user.HasCommandAvailable(ctx) {
 		say(followerMsg)
 		return false, events.RefusedFollowGate
 	}
@@ -139,7 +142,8 @@ func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *us
 	} else {
 		incChatCommandCounter(cmd.Trigger)
 	}
-	if ok, refused := cmd.checkAccess(ctx, a.platform(), sessionUser{a.Cfg, a.Sessions, user}, func(m string) { a.Reply(ctx, m) }); !ok {
+	followGate := cmd.RequiresFollow && a.emergency(ctx, followerGateFlagKey)
+	if ok, refused := cmd.checkAccess(ctx, a.platform(), followGate, sessionUser{a.Cfg, a.Sessions, user}, func(m string) { a.Reply(ctx, m) }); !ok {
 		a.recordRefusal(ctx, events.CommandRefusal{
 			Username: user.Username,
 			Command:  cmd.Trigger,
@@ -541,6 +545,11 @@ func fuzzyStateName(guess string) string {
 }
 
 func (a *App) runCommand(ctx context.Context, user *users.User, message string) {
+	// Checked before any lookup so a flood of viewer commands costs no reply,
+	// no event row, and no on-screen effect.
+	if !(sessionUser{u: user}).IsMod() && a.emergency(ctx, modsOnlyFlagKey) {
+		return
+	}
 	// parse for otel span attribute (only set for !-prefixed commands)
 	msg := normalizeCommandPrefix(strings.TrimSpace(message))
 	split := strings.Split(msg, " ")

@@ -17,9 +17,9 @@ func TestRegistryEveryCommandHasHelp(t *testing.T) {
 }
 
 func TestHelpForCommand(t *testing.T) {
-	twitch := &App{}
+	twitch := &App{Flags: noopFlags{}}
 	twitch.indexCommands()
-	yt := &App{Platform: platformYouTube}
+	yt := &App{Platform: platformYouTube, Flags: noopFlags{}}
 	yt.indexCommands()
 
 	cases := []struct {
@@ -37,12 +37,12 @@ func TestHelpForCommand(t *testing.T) {
 		{yt, "find", "!find:"},                         // ungated there, so no suffix
 	}
 	for _, tc := range cases {
-		got := tc.app.helpFor(nil, tc.name)
+		got := tc.app.helpFor(context.Background(), nil, tc.name)
 		if !strings.Contains(got, tc.want) {
 			t.Errorf("helpFor(%q) on %s = %q, want it to contain %q", tc.name, tc.app.platform(), got, tc.want)
 		}
 	}
-	if got := yt.helpFor(nil, "find"); strings.Contains(got, "(subscribers)") {
+	if got := yt.helpFor(context.Background(), nil, "find"); strings.Contains(got, "(subscribers)") {
 		t.Errorf("YouTube has no subscriber signal, so !find should read ungated: %q", got)
 	}
 
