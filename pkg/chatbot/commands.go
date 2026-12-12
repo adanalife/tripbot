@@ -866,10 +866,11 @@ func (a *App) reportCmd(ctx context.Context, user *users.User, params []string) 
 		})
 		return
 	}
-	// Only the first report in each reportAlertWindow goes out as an alert,
-	// carrying how many were held back before it, so a crowd reporting at once
-	// is one Sentry event and one Discord post rather than one per chatter.
-	// A held report still gets its own log line as the audit trail.
+	// The first reportAlertsPerWindow reports in each reportAlertWindow go out
+	// as alerts, so a second reporter's detail ("no audio") still arrives after
+	// a bare !report, and a crowd reporting at once is a few Sentry events and
+	// Discord posts rather than one per chatter. A held report still gets its
+	// own log line as the audit trail, and the next alert carries the count.
 	send, held := a.reportAlert(time.Now())
 	if !send {
 		slog.InfoContext(ctx, "viewer report held back from alerting", "username", reporter, "text", message)
@@ -920,8 +921,12 @@ func (a *App) reportAllowed(username string, now time.Time) bool {
 	return true
 }
 
-// reportAlertWindow is the shortest gap between two report alerts, channel-wide.
-const reportAlertWindow = 5 * time.Minute
+// At most reportAlertsPerWindow report alerts go out per reportAlertWindow,
+// channel-wide. The window opens at the first report after the last one closed.
+const (
+	reportAlertWindow     = 5 * time.Minute
+	reportAlertsPerWindow = 3
+)
 
 // reportAlert reports whether a report at now goes out as an alert. When it
 // does, held is how many reports were held back since the previous alert;
@@ -929,12 +934,15 @@ const reportAlertWindow = 5 * time.Minute
 func (a *App) reportAlert(now time.Time) (send bool, held int) {
 	a.reportedAtMu.Lock()
 	defer a.reportedAtMu.Unlock()
-	if !a.reportAlertedAt.IsZero() && now.Sub(a.reportAlertedAt) < reportAlertWindow {
+	if now.Sub(a.reportWindowStart) >= reportAlertWindow {
+		a.reportWindowStart, a.reportAlertsSent = now, 0
+	}
+	if a.reportAlertsSent >= reportAlertsPerWindow {
 		a.reportsHeld++
 		return false, 0
 	}
+	a.reportAlertsSent++
 	held, a.reportsHeld = a.reportsHeld, 0
-	a.reportAlertedAt = now
 	return true, held
 }
 

@@ -163,31 +163,41 @@ func TestReportCmd_PerUserCooldown(t *testing.T) {
 	}
 }
 
-// Reports from many chatters inside the alert window are one alert: the
-// first goes out, the rest are held and counted onto the next alert, and
-// every reporter still gets their ack.
+// The first reportAlertsPerWindow reports in a window each go out as an alert;
+// the rest are held and counted onto the next window's first alert, and every
+// reporter still gets their ack.
 func TestReportCmd_ChannelWideAlertWindow(t *testing.T) {
 	app := newTestApp(video.Video{})
 	rec := &recordingChat{}
 	app.Chat = rec
 	ctx := context.Background()
 
-	for _, u := range []string{"viewer1", "viewer2", "viewer3"} {
+	reporters := []string{"viewer1", "viewer2", "viewer3", "viewer4", "viewer5"}
+	for _, u := range reporters {
 		app.reportCmd(ctx, newTestUser(u), []string{"frozen"})
 	}
-	if len(rec.Says) != 3 {
+	if len(rec.Says) != len(reporters) {
 		t.Errorf("acks = %d, want one per reporter", len(rec.Says))
 	}
-	if app.reportsHeld != 2 {
-		t.Errorf("held = %d, want 2 behind the first alert", app.reportsHeld)
+	if app.reportAlertsSent != reportAlertsPerWindow {
+		t.Errorf("alerts sent = %d, want %d", app.reportAlertsSent, reportAlertsPerWindow)
+	}
+	if want := len(reporters) - reportAlertsPerWindow; app.reportsHeld != want {
+		t.Errorf("held = %d, want %d past the cap", app.reportsHeld, want)
 	}
 
-	send, held := app.reportAlert(app.reportAlertedAt.Add(reportAlertWindow))
+	next := app.reportWindowStart.Add(reportAlertWindow)
+	send, held := app.reportAlert(next)
 	if !send || held != 2 {
 		t.Errorf("after the window: send = %v, held = %d, want true, 2", send, held)
 	}
-	if send, _ := app.reportAlert(app.reportAlertedAt.Add(time.Second)); send {
-		t.Error("a report right after an alert went out too")
+	for i := 1; i < reportAlertsPerWindow; i++ {
+		if send, _ := app.reportAlert(next.Add(time.Second)); !send {
+			t.Errorf("alert %d of the new window was held", i+1)
+		}
+	}
+	if send, _ := app.reportAlert(next.Add(time.Second)); send {
+		t.Error("a report past the window's cap went out too")
 	}
 }
 
