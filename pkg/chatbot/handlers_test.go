@@ -612,6 +612,7 @@ func TestRunCommand_UnconventionalSpellingsAreRecorded(t *testing.T) {
 // the state as args — so "!florida" traffic is attributable to the shortcut
 // rather than blending into plain !guess usage.
 func TestRunCommand_StateShortcutRunKeepsTypedToken(t *testing.T) {
+	settleWarpClock(t)
 	app := newTestApp(video.Video{})
 	rec := &recordingEvents{}
 	app.Events = rec

@@ -42,6 +42,16 @@ func runAsAdmin(t *testing.T, fn func()) {
 	fn()
 }
 
+// settleWarpClock pins the last timewarp an hour back, past the 20 s warp
+// timer !guess shares, restoring it afterwards — the clock is package state
+// another test may have just stamped.
+func settleWarpClock(t *testing.T) {
+	t.Helper()
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Now().Add(-time.Hour))
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+}
+
 // --- timewarpCmd ---
 
 func TestTimewarpCmd_AdminDrivesPlaybackChain(t *testing.T) {
@@ -273,6 +283,7 @@ func TestBackCmd_AdminDrivesPlaybackChain(t *testing.T) {
 // the correct-guess chain rather than just a side effect.
 
 func TestGuessCmd_CorrectGuess_RefreshesVideoAfterTimewarp(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	recVideo := &recordingVideo{Vid: vid}

@@ -797,6 +797,7 @@ func TestSunsetCmd_SaysSunset(t *testing.T) {
 // --- guessCmd ---
 
 func TestGuessCmd_NoParams_PromptsGuess(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	out, says := captureSay(t, app)
@@ -812,6 +813,7 @@ func TestGuessCmd_NoParams_PromptsGuess(t *testing.T) {
 }
 
 func TestGuessCmd_WrongGuess_SaysTryAgain(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	out, says := captureSay(t, app)
@@ -828,6 +830,7 @@ func TestGuessCmd_WrongGuess_SaysTryAgain(t *testing.T) {
 }
 
 func TestGuessCmd_CorrectGuess_DrivesOverlayAndPlayback(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	recOverlay := &recordingOnscreens{}
@@ -874,6 +877,7 @@ func TestGuessCmd_CorrectGuess_DrivesOverlayAndPlayback(t *testing.T) {
 }
 
 func TestGuessCmd_CorrectGuess_FullStateName(t *testing.T) {
+	settleWarpClock(t)
 	// guessCmd converts 2-letter codes to long-form before comparing; pass
 	// the long form directly to confirm the equality branch works without
 	// the abbrev lookup.
@@ -898,6 +902,7 @@ func TestGuessCmd_CorrectGuess_FullStateName(t *testing.T) {
 }
 
 func TestGuessCmd_CorrectGuess_TwoLetterCode(t *testing.T) {
+	settleWarpClock(t)
 	// Two-letter codes get expanded via helpers.StateAbbrevToState.
 	vid := newTestVideo("California", 36.7, -119.4, time.Now())
 	app := newTestApp(vid)
@@ -923,6 +928,7 @@ func TestGuessCmd_CorrectGuess_TwoLetterCode(t *testing.T) {
 // actual state — the raw material for guess accuracy — stamped with the clip
 // being guessed at. A wrong guess warps nothing, so no timewarp row.
 func TestGuessCmd_MissRecordsGuessSubmitted(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	vid.ID = 77
 	app := newTestApp(vid)
@@ -955,6 +961,7 @@ func TestGuessCmd_MissRecordsGuessSubmitted(t *testing.T) {
 // clip, and stops counting once the van is somewhere else or revealWindow has
 // passed.
 func TestGuessCmd_StampsWhoRevealedTheAnswer(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	vid.ID = 77
 	app := newTestApp(vid)
@@ -1003,6 +1010,7 @@ func TestGuessCmd_StampsWhoRevealedTheAnswer(t *testing.T) {
 // "!state California" then "!guess ca": a jump to a named state gives the
 // answer away for the clip it lands on, to the jumper and to everyone in chat.
 func TestGuessCmd_StampsAJumpToANamedState(t *testing.T) {
+	settleWarpClock(t)
 	enablePlayback(t)
 	landed := newTestVideo("California", 36.7, -119.4, time.Now())
 	landed.ID = 91
@@ -1016,6 +1024,8 @@ func TestGuessCmd_StampsAJumpToANamedState(t *testing.T) {
 	runAsAdmin(t, func() {
 		app.stateCmd(context.Background(), newAdminUser(), []string{"california"})
 	})
+	// bob guesses once the jump has cleared the warp timer
+	setLastTimewarpTime(time.Now().Add(-30 * time.Second))
 	app.guessCmd(context.Background(), newTestUser("bob"), []string{"CA"})
 
 	if len(rec.Guesses) != 1 {
@@ -1030,6 +1040,7 @@ func TestGuessCmd_StampsAJumpToANamedState(t *testing.T) {
 // clip it was about, and the timewarp it triggers, from that clip onto
 // wherever the warp lands.
 func TestGuessCmd_CorrectGuess_RecordsGuessAndTimewarp(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	vid.ID = 77
 	app := newTestApp(vid)
@@ -1068,6 +1079,7 @@ func TestGuessCmd_CorrectGuess_RecordsGuessAndTimewarp(t *testing.T) {
 // recorded — an unanswerable row would only skew accuracy computed from the
 // log. The chat reply already tells the viewer nothing was at stake.
 func TestGuessCmd_StatelessVideo_RecordsNoGuess(t *testing.T) {
+	settleWarpClock(t)
 	app := newTestApp(newTestVideo("", 39.5, -105.0, time.Now()))
 	rec := &recordingEvents{}
 	app.Events = rec

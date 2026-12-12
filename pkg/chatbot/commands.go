@@ -624,6 +624,20 @@ func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
+	// A correct guess warps, so guessing shares the 20 s warp timer every
+	// other playback command keeps; refusing before the answer is checked
+	// keeps a held-back correct guess from confirming the state to chat.
+	if !user.Broadcaster && time.Since(lastTimewarpTime()) < 20*time.Second {
+		a.Reply(ctx, "Not yet; enjoy the moment!")
+		a.recordRefusal(ctx, events.CommandRefusal{
+			Username: user.Username,
+			Command:  "!guess",
+			Args:     strings.Join(params, " "),
+			Reason:   events.RefusedCooldown,
+		})
+		return
+	}
+
 	// get the arg from the command
 	guess := strings.Join(params, " ")
 
