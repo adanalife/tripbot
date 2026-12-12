@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/adanalife/tripbot/pkg/database"
@@ -351,5 +352,49 @@ func TestFind_OperatorStateNameJumpsToTheState(t *testing.T) {
 				t.Errorf("Find should say nothing in chat, got %q", got)
 			}
 		})
+	}
+}
+
+// A miss doesn't warp, so it would leave the warp timer open; the find
+// budget is what stops a crowd's misses from each costing an embed.
+func TestFindCmd_MissSpendsTheChannelBudget(t *testing.T) {
+	enablePlayback(t)
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Time{})
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+	search := &recordingSearch{Hits: nil}
+	app, _, recChat := newFindTestApp(t, search)
+	ctx := context.Background()
+
+	app.findCmd(ctx, newTestUser("viewer1"), []string{"unicorns"})
+	app.findCmd(ctx, newTestUser("viewer2"), []string{"dragons"})
+
+	if len(search.Queries) != 1 {
+		t.Errorf("searches = %v, want only the first inside the find cooldown", search.Queries)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "One search at a time") {
+		t.Errorf("second find: got %q, want the one-at-a-time reply", got)
+	}
+	if !app.findAllowed(time.Now().Add(findCooldown)) {
+		t.Error("find still refused once the cooldown has passed")
+	}
+}
+
+func TestFindCmd_EmergencySwitchOff(t *testing.T) {
+	enablePlayback(t)
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Time{})
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+	search := &recordingSearch{}
+	app, _, recChat := newFindTestApp(t, search)
+	app.Flags = &recordingFlags{Set: map[string]bool{findOffFlagKey: true}}
+
+	app.findCmd(context.Background(), newTestUser("viewer1"), []string{"tunnel"})
+
+	if len(search.Queries) != 0 {
+		t.Errorf("searches = %v, want none with find switched off", search.Queries)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "switched off") {
+		t.Errorf("got %q, want the switched-off reply", got)
 	}
 }
