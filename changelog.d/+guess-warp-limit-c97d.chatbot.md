@@ -1,1 +1,1 @@
-`!guess` waits out the same 20 s warp timer as `!timewarp`, so a crowd guessing every state can't keep the stream warping.
+`!guess` waits 5 s after a warp before it opens again, so a crowd guessing every state can't chain warps faster than the overlay clears.

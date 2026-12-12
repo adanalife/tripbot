@@ -277,12 +277,12 @@ func TestGuessCmd_WrongGuess_WarmerColderHints(t *testing.T) {
 	}
 }
 
-// A correct guess warps, so !guess waits out the same 20 s warp timer as
-// !timewarp: inside it the guess is refused before it is judged, and the
-// broadcaster is exempt.
+// A correct guess warps, so !guess waits out guessWarpCooldown after a jump:
+// inside it the guess is refused before it is judged, and the broadcaster is
+// exempt.
 func TestGuessCmd_RefusedInsideTheWarpTimer(t *testing.T) {
 	settleWarpClock(t)
-	setLastTimewarpTime(time.Now().Add(-5 * time.Second))
+	setLastTimewarpTime(time.Now().Add(-guessWarpCooldown / 2))
 
 	app := newTestApp(newTestVideo("Colorado", 39.5, -105.0, time.Now()))
 	out, _ := captureSay(t, app)
@@ -290,8 +290,8 @@ func TestGuessCmd_RefusedInsideTheWarpTimer(t *testing.T) {
 	app.Events = rec
 
 	app.guessCmd(context.Background(), newTestUser("viewer1"), []string{"Colorado"})
-	if got := out(); !strings.Contains(got, "Not yet") {
-		t.Errorf("guess inside the warp timer: got %q, want the not-yet reply", got)
+	if got := out(); !strings.Contains(got, "Still warping") {
+		t.Errorf("guess inside the warp timer: got %q, want the still-warping reply", got)
 	}
 	if len(rec.Guesses) != 0 || len(rec.Refusals) != 1 || rec.Refusals[0].Reason != events.RefusedCooldown {
 		t.Errorf("guesses = %+v, refusals = %+v, want one cooldown refusal and no guess", rec.Guesses, rec.Refusals)

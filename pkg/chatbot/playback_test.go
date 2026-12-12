@@ -42,8 +42,8 @@ func runAsAdmin(t *testing.T, fn func()) {
 	fn()
 }
 
-// settleWarpClock pins the last timewarp an hour back, past the 20 s warp
-// timer !guess shares, restoring it afterwards — the clock is package state
+// settleWarpClock pins the last timewarp an hour back, past
+// guessWarpCooldown, restoring it afterwards — the clock is package state
 // another test may have just stamped.
 func settleWarpClock(t *testing.T) {
 	t.Helper()
