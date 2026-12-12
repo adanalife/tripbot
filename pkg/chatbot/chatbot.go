@@ -117,6 +117,10 @@ type App struct {
 	// shares with the session cron; nil (tests, an instance with no sampling)
 	// leaves messages uncounted.
 	ChatCounter ChatCounter
+	// Ignores is the bot's ignore list: a sender on it is recorded and shown in
+	// the console but never reaches the command path. cmd/tripbot wires the
+	// platform's ignorelist.List once the DB is up; nil ignores no one.
+	Ignores IgnoreList
 
 	// commands is this App's command registry (built by buildRegistry);
 	// singleWordLookup / multiWordLookup index it by trigger + alias for

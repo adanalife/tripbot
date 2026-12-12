@@ -23,9 +23,9 @@ import (
 // /api/flags endpoints read/toggle, and the store + publisher behind
 // /api/rotators. cmd/tripbot constructs one via New and installs the version,
 // user flags and playhead before Start runs. The flag client, bed store and
-// rotator store + publisher come up later in its boot, while the server is
-// already answering — so those four are guarded by lateMu and read through
-// their accessors (flagClient, bedStore, rotatorDeps).
+// rotator store + publisher and the ignore list come up later in its boot, while
+// the server is already answering — so those are guarded by lateMu and read
+// through their accessors (flagClient, bedStore, rotatorDeps, ignoreStore).
 type Server struct {
 	cfg        *c.TripbotConfig
 	versionTag string
@@ -37,6 +37,7 @@ type Server struct {
 	beds       BedStore
 	rotators   RotatorStore
 	rotatorPub RotatorPublisher
+	ignores    IgnoreStore
 }
 
 // flagClient is the installed feature-flag client, nil until SetFlags runs.
@@ -161,6 +162,10 @@ func (s *Server) Start(ctx context.Context) error {
 	r.Handle("/api/insights/viewers", httpmw.Tagged("/api/insights/viewers", viewerSeriesHandler)).Methods("GET")
 	r.Handle("/api/insights/sessions", httpmw.Tagged("/api/insights/sessions", sessionInsightsHandler)).Methods("GET")
 	r.Handle("/api/insights/presence", httpmw.Tagged("/api/insights/presence", presenceInsightsHandler)).Methods("GET")
+	// the bot's ignore list for this instance's platform; the console's ignore action
+	r.Handle("/api/chat/ignores", httpmw.Tagged("/api/chat/ignores", s.ignoresHandler)).Methods("GET")
+	r.Handle("/api/chat/ignores", httpmw.Tagged("/api/chat/ignores", s.ignoreAddHandler)).Methods("POST")
+	r.Handle("/api/chat/ignores/{user_key}", httpmw.Tagged("/api/chat/ignores/{user_key}", s.ignoreRemoveHandler)).Methods("DELETE")
 	// the chat log, paged newest-first, for the console's /history page.
 	r.Handle("/api/chat/history", httpmw.Tagged("/api/chat/history", chatHistoryHandler)).Methods("GET")
 	// stored events rows of the asked-for kinds, paged newest-first, for the

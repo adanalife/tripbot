@@ -760,6 +760,10 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 	user := a.chatUser(ctx, msg.User, msg.UserID)
 	user.Moderator = msg.Moderator
 	user.Broadcaster = msg.Broadcaster
+	if a.Ignores != nil && a.Ignores.Ignored(msg.UserID, msg.User) {
+		span.SetAttributes(attribute.Bool("chat.ignored", true))
+		return
+	}
 	a.runCommand(withAsker(withReplyParent(ctx, msg.MessageID), msg.User), user, msg.Text)
 }
 
