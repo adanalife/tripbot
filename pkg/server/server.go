@@ -187,6 +187,8 @@ func (s *Server) Start(ctx context.Context) error {
 	r.Handle("/api/footage/proposals", httpmw.Tagged("/api/footage/proposals", footageProposalsHandler)).Methods("GET")
 	// the newest reports on moments of clips (!trim, bad_coord, star), for the console's inbox.
 	r.Handle("/api/footage/reports", httpmw.Tagged("/api/footage/reports", footageReportsHandler)).Methods("GET")
+	// take one viewer's chat marks off every clip, from the console's user card.
+	r.Handle("/api/footage/reports/revert", httpmw.Tagged("/api/footage/reports/revert", revertReportsHandler)).Methods("POST")
 	// read-only JSON stats for the console's stats page: lifetime totals over
 	// the whole log, a recent playback window, and community numbers.
 	r.Handle("/api/stats/lifetime", httpmw.Tagged("/api/stats/lifetime", lifetimeStatsHandler)).Methods("GET")
