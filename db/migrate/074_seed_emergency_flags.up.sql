@@ -1,9 +1,10 @@
 /* Seeds the emergency switches for a chat flood, all off. On means the
    measure is in force, so an unreachable flag row reads as normal operation.
-   They are permanent operator kill switches, so no removal date. One row per
-   platform, per the 019 guidance. */
+   They are permanent operator kill switches: target_removal_date is NOT NULL,
+   so a far-off date stands for "no planned removal". One row per platform,
+   per the 019 guidance. */
 INSERT INTO feature_flags (key, platform, description, enabled, target_removal_date)
-SELECT f.key, p.platform, f.description, FALSE, NULL
+SELECT f.key, p.platform, f.description, FALSE, DATE '2099-12-31'
 FROM (VALUES
     ('emergency.commands_mods_only', 'Emergency switch: drops every chat command from anyone but a mod or the broadcaster, with no reply and no event row. Chat lines are still recorded. Permanent kill switch.'),
     ('emergency.follower_gate', 'Emergency switch: commands marked follower-only refuse viewers who have not followed. Permanent kill switch.'),
