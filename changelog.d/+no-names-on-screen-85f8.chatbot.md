@@ -1,1 +1,0 @@
-New `emergency.no_names_on_screen` switch keeps viewer names off the overlay: the timewarp plays without its @-credit, the miles and guess leaderboards answer in chat only, and the leaderboard rotation pauses.
