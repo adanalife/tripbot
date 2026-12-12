@@ -247,6 +247,10 @@ const (
 	skipChatLogFlagKey = "emergency.skip_chat_log"
 	// findOffFlagKey turns !find off for everyone but the broadcaster.
 	findOffFlagKey = "emergency.find_off"
+	// noNamesFlagKey keeps viewer names off the overlay: the timewarp credit
+	// is blanked, the miles and guess leaderboards stay in chat only, and the
+	// leaderboard rotation pauses.
+	noNamesFlagKey = "emergency.no_names_on_screen"
 )
 
 // emergency reads one of the emergency switches.

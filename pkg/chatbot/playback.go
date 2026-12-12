@@ -88,6 +88,9 @@ func (a *App) showTimewarpOverlay(ctx context.Context, username string) {
 	// warp always runs, only the credit line is gated. An empty credit means
 	// the overlay shows no @-line.
 	credit := username
+	if credit != "" && a.emergency(ctx, noNamesFlagKey) {
+		credit = ""
+	}
 	if credit != "" && !a.Flags.Bool(ctx, timewarpCreditFlagKey, feature.EvalContext{
 		Username: username,
 		Channel:  a.Cfg.ChannelName,

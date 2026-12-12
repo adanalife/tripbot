@@ -222,3 +222,25 @@ func TestAnnounceNewFollower_QuietFollowsSwitch(t *testing.T) {
 		}
 	}
 }
+
+// No-names keeps viewer names off the overlay: the warp plays uncredited and a
+// miles board stays in chat. Off, both reach the overlay.
+func TestNoNamesOnScreenSwitch(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		app := newTestApp(video.Video{})
+		ons := &recordingOnscreens{}
+		app.Onscreens = ons
+		app.Flags = &recordingFlags{Set: map[string]bool{noNamesFlagKey: on, timewarpCreditFlagKey: true}}
+
+		app.showTimewarpOverlay(context.Background(), "viewer")
+		app.monthlyMilesLeaderboardCmd(context.Background(), newTestUser("viewer"), nil)
+
+		want := map[bool][]string{
+			true:  {`ShowTimewarp("")`},
+			false: {`ShowTimewarp("viewer")`, `ShowLeaderboard("Month Miles", 0 rows)`},
+		}[on]
+		if fmt.Sprint(ons.Calls) != fmt.Sprint(want) {
+			t.Errorf("no-names %v: overlay = %v, want %v", on, ons.Calls, want)
+		}
+	}
+}
