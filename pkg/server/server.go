@@ -163,6 +163,9 @@ func (s *Server) Start(ctx context.Context) error {
 	r.Handle("/api/insights/presence", httpmw.Tagged("/api/insights/presence", presenceInsightsHandler)).Methods("GET")
 	// the chat log, paged newest-first, for the console's /history page.
 	r.Handle("/api/chat/history", httpmw.Tagged("/api/chat/history", chatHistoryHandler)).Methods("GET")
+	// stored events rows of the asked-for kinds, paged newest-first, for the
+	// console's audit page.
+	r.Handle("/api/events", httpmw.Tagged("/api/events", eventLogHandler)).Methods("GET")
 	// one clip's record, for the console's video page.
 	r.Handle("/api/videos/{id}", httpmw.Tagged("/api/videos/{id}", videoHandler)).Methods("GET")
 	// the operator's marks on a moment of a clip: a star, or a bad GPS point.
