@@ -77,7 +77,7 @@ func eventLog(ctx context.Context, kinds []string, who string, before int64, n i
 	if err != nil {
 		return eventLogPage{}, err
 	}
-	page := eventLogPage{Events: make([]eventLogRow, 0, min(len(rows), n))}
+	page := eventLogPage{Events: make([]eventLogRow, 0, len(rows))}
 	for i, r := range rows {
 		if i == n {
 			page.NextBefore = page.Events[n-1].ID
