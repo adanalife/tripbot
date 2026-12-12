@@ -298,7 +298,7 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 
 	hit, err := a.findHit(ctx, query)
 	if errors.Is(err, errFindMiss) {
-		a.Reply(ctx, fmt.Sprintf("Couldn't find anything like %q 😔", query))
+		a.Reply(ctx, "Couldn't find anything like that 😔")
 		return
 	}
 	if err != nil {
@@ -306,8 +306,10 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
-	// Don't name the state — a viewer can still guess where this is.
-	a.Reply(ctx, fmt.Sprintf("Found %q! Jumping there...", query))
+	// Don't name the state — a viewer can still guess where this is. Nor the
+	// query: a reply carrying viewer text lets anyone put words in the bot's
+	// mouth, on the broadcast itself on TikTok and Instagram.
+	a.Reply(ctx, "Found it! Jumping there...")
 
 	if err := a.jumpToHit(ctx, user.Username, hit); err != nil {
 		a.Reply(ctx, "Found it, but couldn't jump there — sorry!")

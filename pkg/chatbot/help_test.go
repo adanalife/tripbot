@@ -31,10 +31,10 @@ func TestHelpForCommand(t *testing.T) {
 		{twitch, "!TW", "!timewarp:"}, // bang and case are both optional; aliases resolve
 		{twitch, "timewarp", "also !timeskip, !tw, !warp"},
 		{twitch, "find", "(subscribers)"},
-		{twitch, "nope", "I don't know !nope"},
-		{twitch, "shutdown", "I don't know !shutdown"}, // admin-only stays unadvertised
-		{yt, "miles", "I don't know !miles"},           // not dispatchable on YouTube
-		{yt, "find", "!find:"},                         // ungated there, so no suffix
+		{twitch, "nope", "I don't know that one"},
+		{twitch, "shutdown", "I don't know that one"}, // admin-only stays unadvertised
+		{yt, "miles", "I don't know that one"},        // not dispatchable on YouTube
+		{yt, "find", "!find:"},                        // ungated there, so no suffix
 	}
 	for _, tc := range cases {
 		got := tc.app.helpFor(context.Background(), nil, tc.name)

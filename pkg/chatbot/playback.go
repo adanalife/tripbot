@@ -201,7 +201,8 @@ func (a *App) jumpCmd(ctx context.Context, user *users.User, params []string) {
 	// a word that names no state or territory gets told so, rather than the
 	// no-footage reply that reads as a state we haven't driven yet
 	if helpers.StateAbbrevToState(state) == "" && helpers.StateToStateAbbrev(state) == "" {
-		a.Reply(ctx, fmt.Sprintf("%s isn't a state! Usage: !jump [state]", titlecaseState))
+		// named generically: the words are the viewer's, not a state
+		a.Reply(ctx, "That isn't a state! Usage: !jump [state]")
 		return
 	}
 	randomVid, err := a.Video.FindRandomByState(ctx, state)
