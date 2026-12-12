@@ -1,1 +1,0 @@
-The bot keeps an ignore list per platform: an ignored viewer's lines are still recorded and shown in the console, but they get no command, reply or overlay. The console reads and edits it through `/api/chat/ignores`.
