@@ -23,15 +23,15 @@ import (
 // *distances* run high — the ceiling is calibrated against real corpus scores,
 // not the intuitive "close to 0" range.
 const (
-	// findEmbedTimeout bounds the NATS request to the embed responder. A cold
-	// responder embeds a query in well under a second; the request runs inside
-	// the serial chat loop, so the bound is also how long a slow responder
-	// can stall every other command.
-	findEmbedTimeout = 3 * time.Second
+	// findEmbedTimeout bounds the NATS request to the embed responder. A warm
+	// responder embeds a query in about 2 s and a cold one in a little over 3;
+	// the request runs inside the serial chat loop, so the bound is also how
+	// long a stuck responder can stall every other command.
+	findEmbedTimeout = 5 * time.Second
 	// findCooldown is the shortest gap between two !find searches,
-	// channel-wide. A hit also warps, but a miss doesn't, and each miss still
-	// costs an embed.
-	findCooldown = 20 * time.Second
+	// channel-wide. A hit also warps, but a miss doesn't, and each search
+	// holds the chat loop for the couple of seconds its embed takes.
+	findCooldown = 5 * time.Second
 	// findCandidatePool is how many nearest frames the pgvector search returns.
 	// !find jumps to a random distinct moment among them (below the ceiling)
 	// rather than always the single closest, so repeated !find <thing> tours
@@ -316,7 +316,7 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 
 	// Every search, hit or miss, spends the channel's find budget.
 	if !user.Broadcaster && !a.findAllowed(time.Now()) {
-		a.Reply(ctx, "Not yet; enjoy the moment!")
+		a.Reply(ctx, "One search at a time! Try again in a few seconds.")
 		return
 	}
 

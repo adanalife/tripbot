@@ -372,8 +372,8 @@ func TestFindCmd_MissSpendsTheChannelBudget(t *testing.T) {
 	if len(search.Queries) != 1 {
 		t.Errorf("searches = %v, want only the first inside the find cooldown", search.Queries)
 	}
-	if got := recChat.Output(); !strings.Contains(got, "Not yet") {
-		t.Errorf("second find: got %q, want the not-yet reply", got)
+	if got := recChat.Output(); !strings.Contains(got, "One search at a time") {
+		t.Errorf("second find: got %q, want the one-at-a-time reply", got)
 	}
 	if !app.findAllowed(time.Now().Add(findCooldown)) {
 		t.Error("find still refused once the cooldown has passed")
