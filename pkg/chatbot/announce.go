@@ -16,9 +16,12 @@ import (
 // follow event (the durable rows behind "followers gained"), and publishes a
 // follow event to the console, carrying the follower's public profile when the
 // platform gives one. Wired from pkg/eventsub on channel.follow v2 events.
+// The quiet-follows switch skips only the thank-you.
 func (a *App) AnnounceNewFollower(username string) {
-	a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
-	instrumentation.Announcements.Inc(a.Platform, "follow")
+	if !a.emergency(context.Background(), quietFollowsFlagKey) {
+		a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
+		instrumentation.Announcements.Inc(a.Platform, "follow")
+	}
 	if err := a.Events.Follow(context.Background(), username); err != nil {
 		slog.ErrorContext(context.Background(), "error creating follow event", "err", err)
 	}

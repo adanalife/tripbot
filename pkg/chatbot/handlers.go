@@ -67,9 +67,12 @@ type chatUser interface {
 // a RequiresSubscriber command runs ungated — bounded there by the v1 allowlist
 // instead.
 //
+// The follower gate applies only when followGate is set (the
+// emergency.follower_gate switch).
+//
 // The admin and mod gates are silent unless the command sets AdminDeniedMsg,
 // where the follower and subscriber gates always explain themselves.
-func (cmd *Command) checkAccess(ctx context.Context, platform string, user chatUser, say func(string)) (ok bool, refused string) {
+func (cmd *Command) checkAccess(ctx context.Context, platform string, followGate bool, user chatUser, say func(string)) (ok bool, refused string) {
 	if cmd.RequiresAdmin && !user.IsAdmin() {
 		if cmd.AdminDeniedMsg != "" {
 			say(cmd.AdminDeniedMsg)
@@ -82,7 +85,7 @@ func (cmd *Command) checkAccess(ctx context.Context, platform string, user chatU
 		}
 		return false, events.RefusedModGate
 	}
-	if followerGatingEnabled && cmd.RequiresFollow && !user.HasCommandAvailable(ctx) {
+	if followGate && cmd.RequiresFollow && !user.HasCommandAvailable(ctx) {
 		say(followerMsg)
 		return false, events.RefusedFollowGate
 	}
@@ -139,7 +142,8 @@ func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *us
 	} else {
 		incChatCommandCounter(cmd.Trigger)
 	}
-	if ok, refused := cmd.checkAccess(ctx, a.platform(), sessionUser{a.Cfg, a.Sessions, user}, func(m string) { a.Reply(ctx, m) }); !ok {
+	followGate := cmd.RequiresFollow && a.emergency(ctx, followerGateFlagKey)
+	if ok, refused := cmd.checkAccess(ctx, a.platform(), followGate, sessionUser{a.Cfg, a.Sessions, user}, func(m string) { a.Reply(ctx, m) }); !ok {
 		a.recordRefusal(ctx, events.CommandRefusal{
 			Username: user.Username,
 			Command:  cmd.Trigger,
@@ -221,6 +225,10 @@ func withReplyParent(ctx context.Context, messageID string) context.Context {
 // App.Reply can credit them on the reply overlay.
 type askerKey struct{}
 
+// noRepliesKey marks a non-mod's command run while the no-replies switch is
+// on, so Reply stays silent for it.
+type noRepliesKey struct{}
+
 func withAsker(ctx context.Context, username string) context.Context {
 	return context.WithValue(ctx, askerKey{}, username)
 }
@@ -233,7 +241,14 @@ func withAsker(ctx context.Context, username string) context.Context {
 // Where the platform has no chat to post to, an answer to a chatter also goes
 // to the reply overlay. Chat still gets it: the send drops, but the console
 // mirror in front of it is how the answer reaches the admin console.
+//
+// A ctx marked by the no-replies switch sends nothing, overlay included: the
+// overlay is that platform's reply, and moving a flood onto it would put the
+// flood on the broadcast.
 func (a *App) Reply(ctx context.Context, msg string) {
+	if ctx.Value(noRepliesKey{}) != nil {
+		return
+	}
 	if asker, ok := ctx.Value(askerKey{}).(string); ok && a.repliesOnScreen {
 		a.Onscreens.ShowReply(ctx, asker, strings.TrimPrefix(msg, "/me "))
 	}
@@ -541,6 +556,12 @@ func fuzzyStateName(guess string) string {
 }
 
 func (a *App) runCommand(ctx context.Context, user *users.User, message string) {
+	// Checked before any lookup so a flood of viewer commands costs no reply,
+	// no event row, and no on-screen effect.
+	mod := sessionUser{u: user}.IsMod()
+	if !mod && a.emergency(ctx, modsOnlyFlagKey) {
+		return
+	}
 	// parse for otel span attribute (only set for !-prefixed commands)
 	msg := normalizeCommandPrefix(strings.TrimSpace(message))
 	split := strings.Split(msg, " ")
@@ -567,6 +588,18 @@ func (a *App) runCommand(ctx context.Context, user *users.User, message string) 
 
 	if strings.HasPrefix(command, "!") {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("chat.command.typed", command))
+	}
+
+	// Plain chat that resolves to nothing does nothing below, so it spends no
+	// cooldown or budget.
+	if cmd == nil && !strings.HasPrefix(command, "!") {
+		return
+	}
+	if !mod && !a.admitCommand(ctx, user.Username, time.Now()) {
+		return
+	}
+	if !mod && a.emergency(ctx, noRepliesFlagKey) {
+		ctx = context.WithValue(ctx, noRepliesKey{}, true)
 	}
 
 	if cmd != nil {
@@ -687,8 +720,16 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 		a.ChatCounter.Add()
 	}
 
+	// The skip-chat-log switch keeps ordinary chat (anything not addressed to
+	// the bot with a bang) out of the log and chat_lines; the bus copy below
+	// still goes out for the console's chat pane.
+	skipLog := a.emergency(ctx, skipChatLogFlagKey) &&
+		!strings.HasPrefix(normalizeCommandPrefix(strings.TrimSpace(msg.Text)), "!")
+
 	// emit chat line to Loki via OTel
-	mylog.ChatMsg(msg.User, a.Cfg.ChannelName, msg.Text)
+	if !skipLog {
+		mylog.ChatMsg(msg.User, a.Cfg.ChannelName, msg.Text)
+	}
 
 	// mirror the chat line onto the event bus so live consumers (the admin
 	// panel's chat pane) see it. Original-case username + text, matching the
@@ -710,7 +751,9 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 	}
 	a.stampAiring(&line)
 	eventbus.EmitChatMessage(ctx, a.Cfg.Environment, line)
-	a.recordChat(ctx, line)
+	if !skipLog {
+		a.recordChat(ctx, line)
+	}
 
 	// resolve the sender, then run any command. The original casing goes
 	// through: runCommand folds only the trigger token for matching.

@@ -80,7 +80,7 @@ var lastHelloTime time.Time = time.Now()
 // timewarp") it answers with that one command's Help line instead.
 func (a *App) commandsCmd(ctx context.Context, user *users.User, params []string) {
 	if len(params) > 0 {
-		a.Reply(ctx, a.helpFor(user, params[0]))
+		a.Reply(ctx, a.helpFor(ctx, user, params[0]))
 		return
 	}
 	featured := []string{
@@ -101,7 +101,7 @@ func (a *App) commandsCmd(ctx context.Context, user *users.User, params []string
 // a command disabled on this platform reads as unknown, and an admin command
 // stays unadvertised to anyone who couldn't run it — the same silence it keeps
 // when invoked.
-func (a *App) helpFor(user *users.User, name string) string {
+func (a *App) helpFor(ctx context.Context, user *users.User, name string) string {
 	trigger := "!" + strings.TrimPrefix(strings.ToLower(name), "!")
 	cmd, ok := a.singleWordLookup[trigger]
 	isAdmin := user != nil && user.Broadcaster
@@ -112,7 +112,7 @@ func (a *App) helpFor(user *users.User, name string) string {
 	switch {
 	case cmd.RequiresSubscriber && platformHasSubscribers[a.platform()]:
 		msg += " (subscribers)"
-	case cmd.RequiresFollow && followerGatingEnabled:
+	case cmd.RequiresFollow && a.emergency(ctx, followerGateFlagKey):
 		msg += " (followers)"
 	}
 	var aliases []string

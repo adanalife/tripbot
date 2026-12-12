@@ -154,6 +154,9 @@ type App struct {
 	// someone else's answer is the thing being measured.
 	lastRevealMu sync.Mutex
 	lastReveal   reveal
+
+	// flood holds the limiter state for the emergency rate-limit switches.
+	flood floodGuard
 }
 
 // reveal is one answer-naming command: who, which, when, and the state it
@@ -207,10 +210,33 @@ const subscriberMsg = "You must be a subscriber to run that command :)"
 // The %s is the trigger as the viewer typed it.
 const wrongPlatformMsg = "Sorry, %s doesn't work on this platform :("
 
-// followerGatingEnabled toggles the RequiresFollow access check in
-// checkAccess. Disabled for launch so first-time viewers aren't told to
-// follow before they can try commands. Flip back to true to re-enable.
-var followerGatingEnabled = false
+// Emergency switches for a chat flood, flipped from the admin console's flags
+// list. On means the measure is in force, so a missing row reads as normal
+// operation. They are channel-wide: evaluated with no per-user targeting.
+const (
+	// modsOnlyFlagKey drops every command from a non-mod without a reply or
+	// an event row.
+	modsOnlyFlagKey = "emergency.commands_mods_only"
+	// followerGateFlagKey turns on the RequiresFollow access check, which
+	// first-time viewers otherwise never meet.
+	followerGateFlagKey = "emergency.follower_gate"
+	// quietFollowsFlagKey records new follows without the chat thank-you.
+	quietFollowsFlagKey = "emergency.quiet_follows"
+	// userCooldownFlagKey lets each non-mod run one command per userCooldown.
+	userCooldownFlagKey = "emergency.user_cooldown"
+	// commandBudgetFlagKey caps non-mod commands at channelBudget per
+	// channelBudgetWindow.
+	commandBudgetFlagKey = "emergency.command_budget"
+	// noRepliesFlagKey runs non-mods' commands without answering them.
+	noRepliesFlagKey = "emergency.no_replies"
+	// skipChatLogFlagKey stops logging and storing ordinary chat lines.
+	skipChatLogFlagKey = "emergency.skip_chat_log"
+)
+
+// emergency reads one of the emergency switches.
+func (a *App) emergency(ctx context.Context, key string) bool {
+	return a.Flags.Bool(ctx, key, feature.EvalContext{})
+}
 
 // Chatter is designed to post a randomized message on a timer.
 // Right now it just posts random "help messages."
