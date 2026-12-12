@@ -84,3 +84,24 @@ func TestHandleMessage_AnswersAsReplyToTheMessage(t *testing.T) {
 		t.Fatalf("no-id message: says=%v parents=%v, want a plain Say", rec.Says, rec.Parents)
 	}
 }
+
+// ignoreFunc is an IgnoreList seam over a predicate.
+type ignoreFunc func(userID, username string) bool
+
+func (f ignoreFunc) Ignored(userID, username string) bool { return f(userID, username) }
+
+// An ignored sender's command never runs; everyone else's still does.
+func TestHandleMessage_IgnoredSenderGetsNoCommand(t *testing.T) {
+	app, rec, _ := gatewayPlatformApp(t)
+	app.Ignores = ignoreFunc(func(id, _ string) bool { return id == "UC-spam" })
+
+	app.HandleMessage(context.Background(), IncomingMessage{User: "Spammer", UserID: "UC-spam", Text: "!help"})
+	if len(rec.Says) != 0 {
+		t.Fatalf("an ignored sender's command was answered: %v", rec.Says)
+	}
+
+	app.HandleMessage(context.Background(), IncomingMessage{User: "Regular", UserID: "UC-ok", Text: "!help"})
+	if len(rec.Says) == 0 {
+		t.Fatal("a sender not on the list got no answer")
+	}
+}
