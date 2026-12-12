@@ -453,7 +453,8 @@ func TestFootageDropped(t *testing.T) {
 
 // Every kind is listed, newest report first, each at its moment in the clip
 // as it airs (shifted by a trimmed clip's offset) and in the uncut piece;
-// ?kind= narrows to one kind and refuses one that isn't.
+// ?kind= narrows to one kind and refuses one that isn't; ?who= narrows to one
+// reporter.
 func TestFootageReports(t *testing.T) {
 	db := testdb.New(t)
 	for _, q := range []string{
@@ -490,6 +491,14 @@ func TestFootageReports(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Kind != "trim" || got[1].Kind != "trim" {
 		t.Errorf("kind=trim got %+v, want the two trims", got)
+	}
+	rec = footageGET(t, "/api/footage/reports?kind=trim&who=ada")
+	got = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].By != "ada" || got[0].Kind != "trim" {
+		t.Errorf("kind=trim&who=ada got %+v, want ada's one trim", got)
 	}
 	if rec := footageGET(t, "/api/footage/reports?kind=boring"); rec.Code != http.StatusBadRequest {
 		t.Errorf("kind=boring status = %d, want 400", rec.Code)
