@@ -402,7 +402,7 @@ func (a *App) locationCmd(ctx context.Context, user *users.User, _ []string) {
 		msg = "I couldn't pin down the exact spot, sorry!"
 	}
 	// record that they know the location now
-	user.SetLastLocationTime()
+	a.Sessions.SetLastLocationTime(user)
 	// the clip's own state when the playhead carries none: no geocoder
 	// round-trip just to label the reveal
 	a.noteReveal(user, "location", cmp.Or(s.at.State, s.vid.State))
@@ -597,6 +597,12 @@ func (a *App) replyFilmedAt(ctx context.Context, layout string) {
 	a.Reply(ctx, msg)
 }
 
+// guessWarpCooldown is how soon after a playhead jump !guess opens again:
+// about as long as the warp overlay stays up, so a guess is at footage chat
+// can see. Shorter than the other playback commands' timer on purpose — a
+// viewer on a streak should feel like they're shuffling through the footage.
+const guessWarpCooldown = 5 * time.Second
+
 func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 	slog.InfoContext(ctx, "ran !guess", "username", user.Username)
 	var msg string
@@ -617,6 +623,20 @@ func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 		// this refusal has to be recorded from inside the handler. It's the one
 		// refusal a rollup can compare against a *successful* guess by the same
 		// viewer, which is what makes the guess history readable.
+		a.recordRefusal(ctx, events.CommandRefusal{
+			Username: user.Username,
+			Command:  "!guess",
+			Args:     strings.Join(params, " "),
+			Reason:   events.RefusedCooldown,
+		})
+		return
+	}
+
+	// A correct guess warps, so a crowd guessing every state could chain
+	// warps; guessWarpCooldown spaces them. Refusing before the answer is
+	// checked keeps a held-back correct guess from confirming the state to chat.
+	if !user.Broadcaster && time.Since(lastTimewarpTime()) < guessWarpCooldown {
+		a.Reply(ctx, "Still warping! Guess again in a few seconds.")
 		a.recordRefusal(ctx, events.CommandRefusal{
 			Username: user.Username,
 			Command:  "!guess",
@@ -819,7 +839,7 @@ func (a *App) stateCmd(ctx context.Context, user *users.User, params []string) {
 	}
 	msg := fmt.Sprintf("We're in %s", state)
 	// record that they know the location now
-	user.SetLastLocationTime()
+	a.Sessions.SetLastLocationTime(user)
 	a.noteReveal(user, "state", state)
 	a.Reply(ctx, msg)
 }

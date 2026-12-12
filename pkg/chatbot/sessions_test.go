@@ -34,6 +34,7 @@ func (noopSessions) RecordPlatformUserID(_ context.Context, u users.User, _ stri
 }
 func (noopSessions) IsSubscriber(_ users.User) bool                            { return false }
 func (noopSessions) HasCommandAvailable(_ context.Context, _ *users.User) bool { return true }
+func (noopSessions) SetLastLocationTime(u *users.User)                         { u.SetLastLocationTime() }
 func (noopSessions) GiveEveryoneMiles(_ float32)                               {}
 func (noopSessions) LoggedInCount() int                                        { return 0 }
 
@@ -91,6 +92,11 @@ func (r *recordingSessions) IsSubscriber(u users.User) bool {
 func (r *recordingSessions) HasCommandAvailable(_ context.Context, u *users.User) bool {
 	r.Calls = append(r.Calls, fmt.Sprintf("HasCommandAvailable(%q)", u.Username))
 	return !r.CommandUnavailable
+}
+
+func (r *recordingSessions) SetLastLocationTime(u *users.User) {
+	r.Calls = append(r.Calls, fmt.Sprintf("SetLastLocationTime(%q)", u.Username))
+	u.SetLastLocationTime()
 }
 
 func (r *recordingSessions) GiveEveryoneMiles(gift float32) {
