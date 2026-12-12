@@ -597,12 +597,6 @@ func (a *App) replyFilmedAt(ctx context.Context, layout string) {
 	a.Reply(ctx, msg)
 }
 
-// guessWarpCooldown is how soon after a playhead jump !guess opens again:
-// about as long as the warp overlay stays up, so a guess is at footage chat
-// can see. Shorter than the other playback commands' timer on purpose — a
-// viewer on a streak should feel like they're shuffling through the footage.
-const guessWarpCooldown = 5 * time.Second
-
 func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 	slog.InfoContext(ctx, "ran !guess", "username", user.Username)
 	var msg string
@@ -633,10 +627,9 @@ func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 	}
 
 	// A correct guess warps, so a crowd guessing every state could chain
-	// warps; guessWarpCooldown spaces them. Refusing before the answer is
+	// warps; the playback cooldown spaces them. Refusing before the answer is
 	// checked keeps a held-back correct guess from confirming the state to chat.
-	if !user.Broadcaster && time.Since(lastTimewarpTime()) < guessWarpCooldown {
-		a.Reply(ctx, "Still warping! Guess again in a few seconds.")
+	if a.warpCoolingDown(ctx, user) {
 		a.recordRefusal(ctx, events.CommandRefusal{
 			Username: user.Username,
 			Command:  "!guess",

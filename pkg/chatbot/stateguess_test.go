@@ -277,12 +277,12 @@ func TestGuessCmd_WrongGuess_WarmerColderHints(t *testing.T) {
 	}
 }
 
-// A correct guess warps, so !guess waits out guessWarpCooldown after a jump:
+// A correct guess warps, so !guess waits out warpCooldown after a jump:
 // inside it the guess is refused before it is judged, and the broadcaster is
 // exempt.
 func TestGuessCmd_RefusedInsideTheWarpTimer(t *testing.T) {
 	settleWarpClock(t)
-	setLastTimewarpTime(time.Now().Add(-guessWarpCooldown / 2))
+	setLastTimewarpTime(time.Now().Add(-warpCooldown / 2))
 
 	app := newTestApp(newTestVideo("Colorado", 39.5, -105.0, time.Now()))
 	out, _ := captureSay(t, app)
