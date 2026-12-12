@@ -400,7 +400,7 @@ func (a *App) locationCmd(ctx context.Context, user *users.User, _ []string) {
 		msg = "I couldn't pin down the exact spot, sorry!"
 	}
 	// record that they know the location now
-	user.SetLastLocationTime()
+	a.Sessions.SetLastLocationTime(user)
 	// the clip's own state when the playhead carries none: no geocoder
 	// round-trip just to label the reveal
 	a.noteReveal(user, "location", cmp.Or(s.at.State, s.vid.State))
@@ -817,7 +817,7 @@ func (a *App) stateCmd(ctx context.Context, user *users.User, params []string) {
 	}
 	msg := fmt.Sprintf("We're in %s", state)
 	// record that they know the location now
-	user.SetLastLocationTime()
+	a.Sessions.SetLastLocationTime(user)
 	a.noteReveal(user, "state", state)
 	a.Reply(ctx, msg)
 }
