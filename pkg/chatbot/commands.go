@@ -864,15 +864,24 @@ func (a *App) reportCmd(ctx context.Context, user *users.User, params []string) 
 		})
 		return
 	}
-	// Always log to slog (→ stderr + Sentry via the slog→Sentry handler)
-	// as the durable audit trail.
-	slog.ErrorContext(ctx, "!report", "err", fmt.Errorf("viewer report from %s: %s", reporter, message))
+	// Only the first report in each reportAlertWindow goes out as an alert,
+	// carrying how many were held back before it, so a crowd reporting at once
+	// is one Sentry event and one Discord post rather than one per chatter.
+	// A held report still gets its own log line as the audit trail.
+	send, held := a.reportAlert(time.Now())
+	if !send {
+		slog.InfoContext(ctx, "viewer report held back from alerting", "username", reporter, "text", message)
+		a.Reply(ctx, "Thank you, I will look into this ASAP!")
+		return
+	}
+	// slog → stderr + Sentry via the slog→Sentry handler
+	slog.ErrorContext(ctx, "!report", "err", fmt.Errorf("viewer report from %s: %s", reporter, message), "held", held)
 	// Fire-and-forget to Discord for real-time notification. Skipped
 	// silently when DISCORD_ALERTS_WEBHOOK is unset (e.g. local dev) —
 	// the slog/Sentry path still fires so nothing is lost.
 	if webhook := a.Cfg.DiscordAlertsWebhook; webhook != "" {
 		if isDiscordWebhookURL(webhook) {
-			go postReportToDiscord(webhook, reporter, message)
+			go postReportToDiscord(webhook, reporter, message, held)
 		} else {
 			// A misconfigured secret (e.g. the SM placeholder string) would
 			// otherwise log a "unsupported protocol scheme" ERROR on every
@@ -909,6 +918,24 @@ func (a *App) reportAllowed(username string, now time.Time) bool {
 	return true
 }
 
+// reportAlertWindow is the shortest gap between two report alerts, channel-wide.
+const reportAlertWindow = 5 * time.Minute
+
+// reportAlert reports whether a report at now goes out as an alert. When it
+// does, held is how many reports were held back since the previous alert;
+// when it doesn't, this report joins that count.
+func (a *App) reportAlert(now time.Time) (send bool, held int) {
+	a.reportedAtMu.Lock()
+	defer a.reportedAtMu.Unlock()
+	if !a.reportAlertedAt.IsZero() && now.Sub(a.reportAlertedAt) < reportAlertWindow {
+		a.reportsHeld++
+		return false, 0
+	}
+	held, a.reportsHeld = a.reportsHeld, 0
+	a.reportAlertedAt = now
+	return true, held
+}
+
 // reportWebhookWarnOnce bounds the misconfigured-webhook warning to one line
 // per process instead of one per !report invocation.
 var reportWebhookWarnOnce sync.Once
@@ -923,12 +950,22 @@ func isDiscordWebhookURL(s string) bool {
 // Runs in a goroutine off the chat-handler path so chat doesn't block on
 // Discord latency; uses a fresh ctx with a 5s timeout because the
 // caller's ctx is already detached.
-func postReportToDiscord(webhookURL, username, message string) {
+// reportDiscordContent is the Discord line for a report alert; held is how
+// many reports since the last alert were held back from posting.
+func reportDiscordContent(username, message string, held int) string {
+	content := fmt.Sprintf("**!report** from @%s: %s", username, message)
+	if held > 0 {
+		content += fmt.Sprintf(" (+%d more since the last alert, in the logs)", held)
+	}
+	return content
+}
+
+func postReportToDiscord(webhookURL, username, message string, held int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	payload, err := json.Marshal(map[string]any{
-		"content": fmt.Sprintf("**!report** from @%s: %s", username, message),
+		"content": reportDiscordContent(username, message, held),
 		// The message is viewer text, so it must not ping @everyone, @here,
 		// a role, or a user.
 		"allowed_mentions": map[string][]string{"parse": {}},

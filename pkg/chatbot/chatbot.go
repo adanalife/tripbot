@@ -146,6 +146,11 @@ type App struct {
 	// inside reportCooldown can't spam Discord and Sentry.
 	reportedAtMu sync.Mutex
 	reportedAt   map[string]time.Time
+	// reportAlertedAt is when the last report alert went out, channel-wide,
+	// and reportsHeld how many reports have been held back since; both
+	// guarded by reportedAtMu.
+	reportAlertedAt time.Time
+	reportsHeld     int
 	// lastReveal is the most recent chat command that named where the van is
 	// (!location, !state, or a !jump to a named state), so a guess at that
 	// state soon after is stamped with who gave the answer away and how long
