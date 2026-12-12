@@ -1,0 +1,1 @@
+Playback commands (`!timewarp`, `!jump`, `!daytime`, `!skip`, `!back`, `!find`) open again 5 s after a jump instead of 20, and the wait reply is "Still warping! Try again in a few seconds." in place of "Not yet; enjoy the moment!".
