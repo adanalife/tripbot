@@ -77,7 +77,12 @@ func TestFollowageCmd_OtherUser_LooksUpStrippedName(t *testing.T) {
 	if len(twitch.Lookups) != 1 || twitch.Lookups[0] != "someoneelse" {
 		t.Fatalf("expected a lookup for the canonicalized target, got %v", twitch.Lookups)
 	}
-	if got := strings.Join(rec.Says, " "); !strings.Contains(got, "isn't following") {
+	got := strings.Join(rec.Says, " ")
+	if !strings.Contains(got, "aren't following") {
 		t.Fatalf("expected the other-user not-following reply, got %q", rec.Says)
+	}
+	// the target is viewer text, so the reply doesn't repeat it
+	if strings.Contains(strings.ToLower(got), "someone") {
+		t.Errorf("reply echoes the typed name: %q", got)
 	}
 }
