@@ -48,6 +48,22 @@ func lastTimewarpTime() time.Time {
 
 func setLastTimewarpTime(t time.Time) { lastTimewarp.Store(&t) }
 
+// warpCooldown is the shortest gap between two playhead jumps from chat:
+// about as long as the warp overlay stays up. Playout lands a jump in
+// milliseconds, so the overlay, not playback, is what a faster jump would
+// trample.
+const warpCooldown = 5 * time.Second
+
+// warpCoolingDown reports whether the playhead jumped less than warpCooldown
+// ago, telling the viewer to wait when it did. The broadcaster is exempt.
+func (a *App) warpCoolingDown(ctx context.Context, user *users.User) bool {
+	if user.Broadcaster || time.Since(lastTimewarpTime()) >= warpCooldown {
+		return false
+	}
+	a.Reply(ctx, "Still warping! Try again in a few seconds.")
+	return true
+}
+
 // runningOnDarwin gates every command that hands the playhead to playout.
 // Playout runs beside the stream on Linux; on a Mac dev box there is nothing
 // to hand off to, so those commands answer with an apology instead. It is a
@@ -149,11 +165,8 @@ func (a *App) timewarpCmd(ctx context.Context, user *users.User, _ []string) {
 	}
 
 	// rate-limit the number of times this can run
-	if !user.Broadcaster {
-		if time.Since(lastTimewarpTime()) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	// only say this if the caller is not me
@@ -176,11 +189,8 @@ func (a *App) jumpCmd(ctx context.Context, user *users.User, params []string) {
 	}
 
 	// rate-limit the number of times this can run
-	if !user.Broadcaster {
-		if time.Since(lastTimewarpTime()) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	// exit if the user gave no args
@@ -257,11 +267,8 @@ func (a *App) daytimeCmd(ctx context.Context, user *users.User, _ []string) {
 	}
 
 	// rate-limit the number of times this can run
-	if !user.Broadcaster {
-		if time.Since(lastTimewarpTime()) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	target, err := a.Video.FindNextDaytime(ctx, a.Video.Current())
@@ -332,11 +339,8 @@ func (a *App) seekCmd(ctx context.Context, user *users.User, params []string, na
 	}
 
 	// rate-limit the number of times this can run
-	if !user.Broadcaster {
-		if time.Since(lastTimewarpTime()) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	if len(params) == 0 {

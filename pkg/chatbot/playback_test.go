@@ -42,8 +42,35 @@ func runAsAdmin(t *testing.T, fn func()) {
 	fn()
 }
 
+// Inside warpCooldown a viewer's jump is refused with the wait line; past it,
+// and for the broadcaster at any time, it goes ahead.
+func TestWarpCoolingDown(t *testing.T) {
+	prev := lastTimewarpTime()
+	t.Cleanup(func() { setLastTimewarpTime(prev) })
+	app := newTestApp(video.Video{})
+	out, says := captureSay(t, app)
+	ctx := context.Background()
+	broadcaster := newTestUser("dana")
+	broadcaster.Broadcaster = true
+
+	setLastTimewarpTime(time.Now().Add(-warpCooldown / 2))
+	if !app.warpCoolingDown(ctx, newTestUser("viewer1")) || !strings.Contains(out(), "Still warping") {
+		t.Errorf("viewer inside the cooldown: want a refusal with the wait line, got %q", out())
+	}
+	if app.warpCoolingDown(ctx, broadcaster) {
+		t.Error("broadcaster was held to the cooldown")
+	}
+	setLastTimewarpTime(time.Now().Add(-warpCooldown))
+	if app.warpCoolingDown(ctx, newTestUser("viewer1")) {
+		t.Error("viewer still refused once the cooldown has passed")
+	}
+	if says() != 1 {
+		t.Errorf("Say() calls = %d, want only the one refusal", says())
+	}
+}
+
 // settleWarpClock pins the last timewarp an hour back, past
-// guessWarpCooldown, restoring it afterwards — the clock is package state
+// warpCooldown, restoring it afterwards — the clock is package state
 // another test may have just stamped.
 func settleWarpClock(t *testing.T) {
 	t.Helper()
