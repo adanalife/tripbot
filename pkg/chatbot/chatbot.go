@@ -146,6 +146,9 @@ type App struct {
 	// inside reportCooldown can't spam Discord and Sentry.
 	reportedAtMu sync.Mutex
 	reportedAt   map[string]time.Time
+	// lastFind is when the last !find search ran, channel-wide.
+	lastFindMu sync.Mutex
+	lastFind   time.Time
 	// lastReveal is the most recent chat command that named where the van is
 	// (!location, !state, or a !jump to a named state), so a guess at that
 	// state soon after is stamped with who gave the answer away and how long
@@ -231,6 +234,8 @@ const (
 	noRepliesFlagKey = "emergency.no_replies"
 	// skipChatLogFlagKey stops logging and storing ordinary chat lines.
 	skipChatLogFlagKey = "emergency.skip_chat_log"
+	// findOffFlagKey turns !find off for everyone but the broadcaster.
+	findOffFlagKey = "emergency.find_off"
 )
 
 // emergency reads one of the emergency switches.
