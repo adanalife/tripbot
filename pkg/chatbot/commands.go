@@ -106,7 +106,8 @@ func (a *App) helpFor(ctx context.Context, user *users.User, name string) string
 	cmd, ok := a.singleWordLookup[trigger]
 	isAdmin := user != nil && user.Broadcaster
 	if !ok || cmd.Help == "" || (cmd.RequiresAdmin && !isAdmin) {
-		return "I don't know " + trigger + " — try !commands"
+		// the name is viewer text, so it isn't repeated back
+		return "I don't know that one — try !commands"
 	}
 	msg := cmd.Trigger + ": " + cmd.Help
 	switch {
@@ -190,7 +191,8 @@ func (a *App) followageCmd(ctx context.Context, user *users.User, params []strin
 	followedAt, ok := a.Twitch.FollowedAt(username)
 	if !ok {
 		if other {
-			a.Reply(ctx, fmt.Sprintf("@%s isn't following the channel.", username))
+			// the name is whatever the viewer typed, so it isn't repeated back
+			a.Reply(ctx, "They aren't following the channel.")
 		} else {
 			a.Reply(ctx, "You're not following yet — hit that follow button!")
 		}
