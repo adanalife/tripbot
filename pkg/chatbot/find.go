@@ -24,8 +24,14 @@ import (
 // not the intuitive "close to 0" range.
 const (
 	// findEmbedTimeout bounds the NATS request to the embed responder. A cold
-	// responder embeds a query in well under a second; the headroom is slack.
-	findEmbedTimeout = 10 * time.Second
+	// responder embeds a query in well under a second; the request runs inside
+	// the serial chat loop, so the bound is also how long a slow responder
+	// can stall every other command.
+	findEmbedTimeout = 3 * time.Second
+	// findCooldown is the shortest gap between two !find searches,
+	// channel-wide. A hit also warps, but a miss doesn't, and each miss still
+	// costs an embed.
+	findCooldown = 20 * time.Second
 	// findCandidatePool is how many nearest frames the pgvector search returns.
 	// !find jumps to a random distinct moment among them (below the ceiling)
 	// rather than always the single closest, so repeated !find <thing> tours
@@ -257,6 +263,18 @@ func pickFindHit(hits []SearchHit) SearchHit {
 	return moments[findRandIntn(len(moments))]
 }
 
+// findAllowed reports whether a !find search may run at now, channel-wide,
+// and if so records it.
+func (a *App) findAllowed(now time.Time) bool {
+	a.lastFindMu.Lock()
+	defer a.lastFindMu.Unlock()
+	if !a.lastFind.IsZero() && now.Sub(a.lastFind) < findCooldown {
+		return false
+	}
+	a.lastFind = now
+	return true
+}
+
 // findCmd implements !find: visual search over the dashcam corpus, jumping the
 // stream to the closest matching moment. Shares the playback-jump rate-limiter
 // with !timewarp / !jump so the playhead can't be yanked too often.
@@ -288,6 +306,12 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	// real words ("ok", "hi", "or").
 	if helpers.StateToStateAbbrev(query) != "" {
 		a.jumpCmd(ctx, user, params)
+		return
+	}
+
+	// Every search, hit or miss, spends the channel's find budget.
+	if !user.Broadcaster && !a.findAllowed(time.Now()) {
+		a.Reply(ctx, "Not yet; enjoy the moment!")
 		return
 	}
 
