@@ -146,6 +146,13 @@ type App struct {
 	// inside reportCooldown can't spam Discord and Sentry.
 	reportedAtMu sync.Mutex
 	reportedAt   map[string]time.Time
+	// reportWindowStart opens the current channel-wide report alert window,
+	// reportAlertsSent counts the alerts that have gone out in it, and
+	// reportsHeld the reports held back since the last alert; all guarded by
+	// reportedAtMu.
+	reportWindowStart time.Time
+	reportAlertsSent  int
+	reportsHeld       int
 	// lastFind is when the last !find search ran, channel-wide.
 	lastFindMu sync.Mutex
 	lastFind   time.Time

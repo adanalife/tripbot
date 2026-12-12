@@ -163,6 +163,53 @@ func TestReportCmd_PerUserCooldown(t *testing.T) {
 	}
 }
 
+// The first reportAlertsPerWindow reports in a window each go out as an alert;
+// the rest are held and counted onto the next window's first alert, and every
+// reporter still gets their ack.
+func TestReportCmd_ChannelWideAlertWindow(t *testing.T) {
+	app := newTestApp(video.Video{})
+	rec := &recordingChat{}
+	app.Chat = rec
+	ctx := context.Background()
+
+	reporters := []string{"viewer1", "viewer2", "viewer3", "viewer4", "viewer5"}
+	for _, u := range reporters {
+		app.reportCmd(ctx, newTestUser(u), []string{"frozen"})
+	}
+	if len(rec.Says) != len(reporters) {
+		t.Errorf("acks = %d, want one per reporter", len(rec.Says))
+	}
+	if app.reportAlertsSent != reportAlertsPerWindow {
+		t.Errorf("alerts sent = %d, want %d", app.reportAlertsSent, reportAlertsPerWindow)
+	}
+	if want := len(reporters) - reportAlertsPerWindow; app.reportsHeld != want {
+		t.Errorf("held = %d, want %d past the cap", app.reportsHeld, want)
+	}
+
+	next := app.reportWindowStart.Add(reportAlertWindow)
+	send, held := app.reportAlert(next)
+	if !send || held != 2 {
+		t.Errorf("after the window: send = %v, held = %d, want true, 2", send, held)
+	}
+	for i := 1; i < reportAlertsPerWindow; i++ {
+		if send, _ := app.reportAlert(next.Add(time.Second)); !send {
+			t.Errorf("alert %d of the new window was held", i+1)
+		}
+	}
+	if send, _ := app.reportAlert(next.Add(time.Second)); send {
+		t.Error("a report past the window's cap went out too")
+	}
+}
+
+func TestReportDiscordContent_CountsHeldReports(t *testing.T) {
+	if got := reportDiscordContent("v", "frozen", 0); strings.Contains(got, "more") {
+		t.Errorf("no held reports: got %q", got)
+	}
+	if got := reportDiscordContent("v", "frozen", 4); !strings.Contains(got, "+4 more") {
+		t.Errorf("4 held reports: got %q", got)
+	}
+}
+
 // A report's text is the viewer's, so the Discord post must not let it ping
 // the server: "!report @everyone stream dead" reaches Discord as plain text.
 func TestPostReportToDiscord_SuppressesMentions(t *testing.T) {
@@ -175,7 +222,7 @@ func TestPostReportToDiscord_SuppressesMentions(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	postReportToDiscord(srv.URL, "viewer1", "@everyone stream dead")
+	postReportToDiscord(srv.URL, "viewer1", "@everyone stream dead", 0)
 
 	if !strings.Contains(fmt.Sprint(body["content"]), "@everyone stream dead") {
 		t.Errorf("content = %v, want the report text", body["content"])
