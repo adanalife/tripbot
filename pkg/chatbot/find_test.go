@@ -65,9 +65,10 @@ func TestFindCmd_JumpsToClosestHit(t *testing.T) {
 	if len(recPlayout.Calls) != 1 || recPlayout.Calls[0] != want {
 		t.Errorf("expected Playout call %q, got %v", want, recPlayout.Calls)
 	}
-	// The jump message must not name the state, so a viewer can still guess it.
-	if got := recChat.Output(); !strings.Contains(got, "Jumping") || strings.Contains(got, "Nevada") {
-		t.Errorf("expected a jump message that omits the state, got %q", got)
+	// The jump message must not name the state, so a viewer can still guess
+	// it, nor repeat the query, which is viewer text.
+	if got := recChat.Output(); !strings.Contains(got, "Jumping") || strings.Contains(got, "Nevada") || strings.Contains(got, "snowy") {
+		t.Errorf("expected a jump message that omits the state and the query, got %q", got)
 	}
 }
 
@@ -82,8 +83,8 @@ func TestFindCmd_NoHits(t *testing.T) {
 	if len(recPlayout.Calls) != 0 {
 		t.Errorf("expected no Playout jump on a miss, got %v", recPlayout.Calls)
 	}
-	if got := recChat.Output(); !strings.Contains(got, "Couldn't find") {
-		t.Errorf("expected a not-found reply, got %q", got)
+	if got := recChat.Output(); !strings.Contains(got, "Couldn't find") || strings.Contains(got, "unicorns") {
+		t.Errorf("expected a not-found reply that omits the query, got %q", got)
 	}
 }
 

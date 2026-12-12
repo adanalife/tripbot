@@ -512,9 +512,9 @@ func TestJumpCmd_NonStateSaysNotAState(t *testing.T) {
 		params  []string
 		wantSay string
 	}{
-		{[]string{"request"}, "Request isn't a state!"},
-		{[]string{"beach"}, "Beach isn't a state!"},
-		{[]string{"north", "atlantis"}, "North Atlantis isn't a state!"},
+		{[]string{"request"}, "That isn't a state!"},
+		{[]string{"beach"}, "That isn't a state!"},
+		{[]string{"north", "atlantis"}, "That isn't a state!"},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.params, " "), func(t *testing.T) {

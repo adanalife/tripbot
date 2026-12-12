@@ -1,0 +1,1 @@
+Bot replies to `!find`, `!jump`/`!state`, `!help` and `!followage` no longer repeat what the viewer typed, so nobody can put words in the bot's mouth — on TikTok and Instagram that reply is on the broadcast.
