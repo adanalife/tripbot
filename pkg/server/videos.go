@@ -445,26 +445,28 @@ type report struct {
 // reportKinds is what ?kind= may ask for: video_moments' CHECK constraint.
 var reportKinds = map[string]bool{"trim": true, "bad_coord": true, "star": true}
 
-// reportsSQL is the newest reports first, one kind or every kind; each clip's
-// offset is the same one video.ClipOffset reads.
+// reportsSQL is the newest reports first, one kind or every kind, everyone's
+// or one reporter's; each clip's offset is the same one video.ClipOffset reads.
 const reportsSQL = `SELECT m.video_id, v.slug, m.kind, m.source_ts_sec AS source_sec,
   m.source_ts_sec - COALESCE((SELECT c.source_ts_sec - c.ts_sec FROM video_coords c
     WHERE c.video_id = m.video_id AND c.ts_sec IS NOT NULL LIMIT 1), 0) AS sec,
   m.note, m.username AS by, m.platform, m.created_at AS at
 FROM video_moments m JOIN videos v ON v.id = m.video_id
-WHERE (? = '' OR m.kind = ?) ORDER BY m.created_at DESC LIMIT 200`
+WHERE (@kind = '' OR m.kind = @kind) AND (@who = '' OR m.username = @who)
+ORDER BY m.created_at DESC LIMIT 200`
 
 // footageReportsHandler serves GET /api/footage/reports: the newest 200
 // reports on moments of clips, every kind or the one ?kind= names, for the
-// console's inbox.
+// console's inbox; ?who= narrows to one reporter, for the console's user card.
 func footageReportsHandler(w http.ResponseWriter, r *http.Request) {
 	kind := r.URL.Query().Get("kind")
+	who := strings.TrimSpace(r.URL.Query().Get("who"))
 	if kind != "" && !reportKinds[kind] {
 		http.Error(w, `{"error":"kind is trim, bad_coord or star"}`, http.StatusBadRequest)
 		return
 	}
 	reports := []report{}
-	if err := database.GormDB().WithContext(r.Context()).Raw(reportsSQL, kind, kind).Scan(&reports).Error; err != nil {
+	if err := database.GormDB().WithContext(r.Context()).Raw(reportsSQL, sql.Named("kind", kind), sql.Named("who", who)).Scan(&reports).Error; err != nil {
 		logQueryFailure(r.Context(), "reports failed", err)
 		http.Error(w, `{"error":"couldn't read reports"}`, http.StatusInternalServerError)
 		return

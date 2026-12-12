@@ -80,3 +80,16 @@ func RemoveMark(ctx context.Context, id int, kind string, sec float64) error {
 WHERE video_id = @id AND kind = @kind AND username = '' AND abs(source_ts_sec - @src) < 0.01`,
 		sql.Named("id", id), sql.Named("kind", kind), sql.Named("src", sec+off)).Error
 }
+
+// RemoveViewerMarks takes every mark one viewer set from chat on platform off
+// every clip, and says how many it took. The console's own marks (empty
+// username) are never touched.
+func RemoveViewerMarks(ctx context.Context, username, platform string) (int64, error) {
+	if username == "" {
+		return 0, nil
+	}
+	res := database.GormDB().WithContext(ctx).Exec(`DELETE FROM video_moments
+WHERE username = @by AND platform = @platform`,
+		sql.Named("by", username), sql.Named("platform", platform))
+	return res.RowsAffected, res.Error
+}
