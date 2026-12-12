@@ -281,6 +281,11 @@ func (a *App) findAllowed(now time.Time) bool {
 func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	slog.InfoContext(ctx, "ran !find", "username", user.Username)
 
+	if !user.Broadcaster && a.emergency(ctx, findOffFlagKey) {
+		a.Reply(ctx, "Find is switched off right now, sorry!")
+		return
+	}
+
 	// Playout playback isn't wired up on the dev Mac (same guard as !jump).
 	if runningOnDarwin() {
 		a.Reply(ctx, "Sorry, find isn't available right now")

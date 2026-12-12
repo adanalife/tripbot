@@ -378,3 +378,22 @@ func TestFindCmd_MissSpendsTheChannelBudget(t *testing.T) {
 		t.Error("find still refused once the cooldown has passed")
 	}
 }
+
+func TestFindCmd_EmergencySwitchOff(t *testing.T) {
+	enablePlayback(t)
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Time{})
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+	search := &recordingSearch{}
+	app, _, recChat := newFindTestApp(t, search)
+	app.Flags = &recordingFlags{Set: map[string]bool{findOffFlagKey: true}}
+
+	app.findCmd(context.Background(), newTestUser("viewer1"), []string{"tunnel"})
+
+	if len(search.Queries) != 0 {
+		t.Errorf("searches = %v, want none with find switched off", search.Queries)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "switched off") {
+		t.Errorf("got %q, want the switched-off reply", got)
+	}
+}

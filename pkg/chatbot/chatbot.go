@@ -234,6 +234,8 @@ const (
 	noRepliesFlagKey = "emergency.no_replies"
 	// skipChatLogFlagKey stops logging and storing ordinary chat lines.
 	skipChatLogFlagKey = "emergency.skip_chat_log"
+	// findOffFlagKey turns !find off for everyone but the broadcaster.
+	findOffFlagKey = "emergency.find_off"
 )
 
 // emergency reads one of the emergency switches.
