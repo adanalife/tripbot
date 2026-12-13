@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
@@ -99,6 +100,9 @@ var writers = []struct {
 		return CommandRan(ctx, cfg, CommandRun{
 			Username: "someone", Command: "!location",
 		})
+	}},
+	{"Unfollow", "unfollow", func(ctx context.Context, cfg *c.TripbotConfig) error {
+		return Unfollow(ctx, cfg, "someone", "42", nil, time.Now())
 	}},
 	{"ConsoleAction", "console_action", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return ConsoleAction(ctx, cfg, ConsoleActionMeta{

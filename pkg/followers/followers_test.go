@@ -1,0 +1,158 @@
+package followers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	c "github.com/adanalife/tripbot/pkg/config/tripbot"
+	"github.com/adanalife/tripbot/pkg/database/testdb"
+	"github.com/adanalife/tripbot/pkg/gateway"
+	"gorm.io/gorm"
+)
+
+// fakeLister answers each Diff with the next list, or err.
+type fakeLister struct {
+	lists [][]gateway.Follower
+	err   error
+}
+
+func (f *fakeLister) ListFollowers(context.Context) ([]gateway.Follower, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	next := f.lists[0]
+	f.lists = f.lists[1:]
+	return next, nil
+}
+
+func followers(ids ...string) []gateway.Follower {
+	out := make([]gateway.Follower, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, gateway.Follower{ID: id, Login: "user" + id})
+	}
+	return out
+}
+
+type unfollowRow struct {
+	Username string
+	Platform string
+	Meta     string
+}
+
+func unfollows(t *testing.T, db *gorm.DB) []unfollowRow {
+	t.Helper()
+	var rows []unfollowRow
+	if err := db.Raw(`SELECT username, platform, meta::text AS meta FROM events WHERE event = 'unfollow' ORDER BY id`).Scan(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func TestDiffSeedsThenRecordsWhoLeft(t *testing.T) {
+	db := testdb.New(t)
+	cfg := &c.TripbotConfig{Platform: "twitch"}
+	l := &fakeLister{lists: [][]gateway.Follower{
+		followers("1", "2", "3"),
+		append(followers("1", "3", "4"), gateway.Follower{ID: "1", Login: "user1"}),
+	}}
+	ctx := context.Background()
+
+	if err := Diff(ctx, cfg, l); err != nil {
+		t.Fatal(err)
+	}
+	if got := unfollows(t, db); len(got) != 0 {
+		t.Fatalf("first run recorded %v; want only a seeded snapshot", got)
+	}
+
+	if err := Diff(ctx, cfg, l); err != nil {
+		t.Fatal(err)
+	}
+	got := unfollows(t, db)
+	if len(got) != 1 || got[0].Username != "user2" || got[0].Platform != "twitch" {
+		t.Fatalf("unfollows = %+v; want just user2 on twitch", got)
+	}
+	var meta struct {
+		UserID   string    `json:"user_id"`
+		LastSeen time.Time `json:"last_seen"`
+	}
+	if err := json.Unmarshal([]byte(got[0].Meta), &meta); err != nil || meta.UserID != "2" || meta.LastSeen.IsZero() {
+		t.Errorf("meta = %s (%v); want user_id 2 and a last_seen", got[0].Meta, err)
+	}
+
+	var ids []string
+	db.Raw(`SELECT user_id FROM follower_snapshots WHERE platform = 'twitch' ORDER BY user_id`).Scan(&ids)
+	if len(ids) != 3 || ids[0] != "1" || ids[1] != "3" || ids[2] != "4" {
+		t.Errorf("snapshot = %v; want [1 3 4]", ids)
+	}
+}
+
+// Snapshots are per platform: a youtube diff must not read twitch's followers
+// as its own departed audience.
+func TestDiffKeepsPlatformsApart(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	tw := &fakeLister{lists: [][]gateway.Follower{followers("1", "2")}}
+	if err := Diff(ctx, &c.TripbotConfig{Platform: "twitch"}, tw); err != nil {
+		t.Fatal(err)
+	}
+	yt := &fakeLister{lists: [][]gateway.Follower{followers("UC_a"), followers("UC_a")}}
+	for range 2 {
+		if err := Diff(ctx, &c.TripbotConfig{Platform: "youtube"}, yt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := unfollows(t, db); len(got) != 0 {
+		t.Errorf("unfollows = %+v; want none across platforms", got)
+	}
+}
+
+// A read that loses most of the channel, or comes back empty, is a bad read,
+// not churn: it must error and leave the snapshot to compare against next time.
+func TestDiffRefusesAMassDrop(t *testing.T) {
+	ids := make([]string, 200)
+	for i := range ids {
+		ids[i] = string(rune('A'+i/26)) + string(rune('a'+i%26))
+	}
+	for name, next := range map[string][]gateway.Follower{
+		"half gone": followers(ids[:100]...),
+		"empty":     nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testdb.New(t)
+			cfg := &c.TripbotConfig{Platform: "twitch"}
+			l := &fakeLister{lists: [][]gateway.Follower{followers(ids...), next}}
+			if err := Diff(context.Background(), cfg, l); err != nil {
+				t.Fatal(err)
+			}
+			if err := Diff(context.Background(), cfg, l); err == nil {
+				t.Fatal("Diff = nil; want a refusal")
+			}
+			if got := unfollows(t, db); len(got) != 0 {
+				t.Errorf("recorded %d unfollows from a bad read", len(got))
+			}
+			var n int64
+			db.Table("follower_snapshots").Count(&n)
+			if n != 200 {
+				t.Errorf("snapshot has %d rows; want the 200 kept", n)
+			}
+		})
+	}
+}
+
+func TestDiffSurfacesAListError(t *testing.T) {
+	want := errors.New("gateway down")
+	if err := Diff(context.Background(), &c.TripbotConfig{Platform: "twitch"}, &fakeLister{err: want}); !errors.Is(err, want) {
+		t.Errorf("err = %v; want %v", err, want)
+	}
+}
+
+func TestMaxGone(t *testing.T) {
+	for stored, want := range map[int]int{0: 25, 50: 25, 2400: 480} {
+		if got := maxGone(stored); got != want {
+			t.Errorf("maxGone(%d) = %d; want %d", stored, got, want)
+		}
+	}
+}
