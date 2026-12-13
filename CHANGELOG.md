@@ -9,6 +9,12 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.23.0] — 2026-12-13
+
+### Chatbot
+
+- Record `unfollow` events. No platform emits one, so a six-hourly job diffs the gateway's follower list (Twitch, and YouTube's public subscribers) against a stored snapshot (`follower_snapshots`, migration 078) and writes an `unfollow` row for each account that disappeared, with its user id and the last time it was seen. A read that loses more than a fifth of the channel is refused as a bad read. ([#1893](https://github.com/adanalife/tripbot/pull/1893))
+
 ## [v6.22.0] — 2026-12-12
 
 ### Chatbot
