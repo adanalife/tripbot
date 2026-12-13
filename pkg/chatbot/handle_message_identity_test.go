@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/adanalife/tripbot/pkg/denylist"
 	"github.com/adanalife/tripbot/pkg/video"
 )
 
@@ -103,5 +104,27 @@ func TestHandleMessage_IgnoredSenderGetsNoCommand(t *testing.T) {
 	app.HandleMessage(context.Background(), IncomingMessage{User: "Regular", UserID: "UC-ok", Text: "!help"})
 	if len(rec.Says) == 0 {
 		t.Fatal("a sender not on the list got no answer")
+	}
+}
+
+// A denylisted term in the sender's name or line gets no answer.
+func TestHandleMessage_DenylistedInputGetsNoCommand(t *testing.T) {
+	app, rec, _ := gatewayPlatformApp(t)
+	denylist.SetDefault(denylist.New([]string{"Smithson"}))
+	t.Cleanup(func() { denylist.SetDefault(nil) })
+
+	for _, msg := range []IncomingMessage{
+		{User: "xX_smithson_Xx", UserID: "UC-a", Text: "!help"},
+		{User: "Regular", UserID: "UC-b", Text: "!help smithson"},
+	} {
+		app.HandleMessage(context.Background(), msg)
+		if len(rec.Says) != 0 {
+			t.Fatalf("denylisted input %+v was answered: %v", msg, rec.Says)
+		}
+	}
+
+	app.HandleMessage(context.Background(), IncomingMessage{User: "Regular", UserID: "UC-b", Text: "!help"})
+	if len(rec.Says) == 0 {
+		t.Fatal("clean input got no answer")
 	}
 }

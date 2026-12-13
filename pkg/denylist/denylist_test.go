@@ -25,6 +25,17 @@ func TestRedact(t *testing.T) {
 	}
 }
 
+func TestMatches(t *testing.T) {
+	l := New([]string{"Maple Tree"})
+	if !l.Matches("hi from xXmapletreeXx") || l.Matches("hello") {
+		t.Error("Matches disagrees with Redact's matching")
+	}
+	var none *List
+	if none.Matches("maple tree") {
+		t.Error("nil List matched")
+	}
+}
+
 func TestNewWithNothingUsableIsNil(t *testing.T) {
 	for _, terms := range [][]string{nil, {""}, {"  ", "a", "--"}} {
 		if l := New(terms); l != nil {
