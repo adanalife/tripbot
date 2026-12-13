@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"time"
 
+	"github.com/adanalife/tripbot/pkg/followers"
+	"github.com/adanalife/tripbot/pkg/gateway"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 	mytwitch "github.com/adanalife/tripbot/pkg/twitch"
 	"github.com/adanalife/tripbot/pkg/viewstats"
@@ -117,6 +121,25 @@ func (t *Tripbot) refreshFollowerCount(ctx context.Context) {
 		return
 	}
 	instrumentation.TwitchAudience.SetFollowers(int64(total))
+}
+
+// followerDiffInterval is how often the follower diff reads the full list. An
+// unfollow's time is only known to within one interval; six hours keeps that
+// useful at a few dozen upstream calls a day. The job also starts immediately,
+// since a deploy restarts the scheduler more often than the interval elapses.
+const followerDiffInterval = 6 * time.Hour
+
+// diffFollowers records who unfollowed since the last reading. Facebook,
+// Instagram and TikTok publish no follower list, so only Twitch and YouTube
+// schedule it.
+func (t *Tripbot) diffFollowers(ctx context.Context, l followers.Lister) {
+	if err := followers.Diff(ctx, t.cfg, l); err != nil {
+		if errors.Is(err, gateway.ErrUpstreamUnavailable) {
+			slog.WarnContext(ctx, "follower diff skipped: upstream unavailable", "err", err)
+			return
+		}
+		slog.ErrorContext(ctx, "follower diff failed", "err", err)
+	}
 }
 
 // setAudience / audience hold the last concurrent-viewer reading. They live on

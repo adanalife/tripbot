@@ -1346,6 +1346,15 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		}, gocron.WithStartAt(gocron.WithStartImmediately()))
 	}
 
+	// YouTube's half of the follower diff, against its own gateway: the
+	// unfollow rows are stamped with this instance's platform.
+	if !t.platformIsTwitch() && t.cfg.YouTubeAPIURL != "" {
+		ytGateway := gateway.New(t.cfg.YouTubeAPIURL)
+		t.addJob(followerDiffInterval, "youtube.FollowerDiff", func(ctx context.Context) {
+			t.diffFollowers(ctx, ytGateway)
+		}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	}
+
 	// The facebook analog of the youtube ticker above: snapshot the Page's
 	// current broadcast (video id + public/unpublished privacy) so the
 	// console can badge and link an unpublished rehearsal, which the Page
@@ -1394,6 +1403,11 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 	t.addJob(5*time.Minute, "users.PrintCurrentSession", t.sessions.PrintCurrentSession)
 	t.addJob(5*time.Minute, "twitch.GetSubscribers", t.refreshSubscribers)
 	t.addJob(5*time.Minute, "twitch.GetFollowerCount", t.refreshFollowerCount)
+	t.addJob(followerDiffInterval, "twitch.FollowerDiff", func(ctx context.Context) {
+		if t.gateway != nil {
+			t.diffFollowers(ctx, t.gateway)
+		}
+	}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	// Run publishes the first snapshot once NATS is connected; this keeps it
 	// fresh. Registered here rather than as its own goroutine so a panic in the
 	// token read is recovered and each publish gets a span and duration metric.

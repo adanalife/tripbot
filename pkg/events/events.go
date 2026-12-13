@@ -122,6 +122,29 @@ func Follow(ctx context.Context, cfg *c.TripbotConfig, user string) error {
 	return record(ctx, cfg, Event{Username: user, Event: "follow"})
 }
 
+// unfollowMeta is an unfollow event's meta payload. LastSeen is the last
+// follower diff that still saw the account, so the unfollow happened between
+// it and the row's date_created.
+type unfollowMeta struct {
+	UserID     string     `json:"user_id"`
+	FollowedAt *time.Time `json:"followed_at,omitempty"`
+	LastSeen   time.Time  `json:"last_seen"`
+}
+
+// Unfollow records that an account stopped following the channel. No platform
+// emits an unfollow event, so this is written by the follower diff
+// (pkg/followers), and date_created is when the diff noticed, not when the
+// account left. An account the platform banned or deleted drops off the list
+// the same way and is recorded the same way.
+func Unfollow(ctx context.Context, cfg *c.TripbotConfig, user, userID string, followedAt *time.Time, lastSeen time.Time) error {
+	payload, err := json.Marshal(unfollowMeta{UserID: userID, FollowedAt: followedAt, LastSeen: lastSeen})
+	if err != nil {
+		return err
+	}
+	meta := string(payload)
+	return record(ctx, cfg, Event{Username: user, Event: "unfollow", Meta: &meta})
+}
+
 // Correction records a manual miles adjustment (delta, may be negative) as an
 // event carrying the amount in extra_miles_earned, so the rollup folds it into
 // user_rollups.extra_miles alongside the session bonuses. This is the audit

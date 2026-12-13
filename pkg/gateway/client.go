@@ -301,6 +301,27 @@ func (c *Client) Followers(ctx context.Context) (int, error) {
 	return body.Total, nil
 }
 
+// Follower is one account following the channel. ID is the platform's stable
+// user id; Login is the Twitch login, or the channel title on YouTube.
+type Follower struct {
+	ID         string    `json:"id"`
+	Login      string    `json:"login"`
+	FollowedAt time.Time `json:"followed_at"`
+}
+
+// ListFollowers names every follower of the channel (GET /v1/followers/list).
+// The gateway mounts the route only for a platform that publishes the list, so
+// elsewhere this is an unexpected-status 404.
+func (c *Client) ListFollowers(ctx context.Context) ([]Follower, error) {
+	var body struct {
+		Followers []Follower `json:"followers"`
+	}
+	if err := c.getJSON(ctx, "/v1/followers/list", &body); err != nil {
+		return nil, err
+	}
+	return body.Followers, nil
+}
+
 // UserProfile is what the platform says in public about one user: the size of
 // their own audience, the account's age, and its creator tier ("affiliate" /
 // "partner", empty for an ordinary account).
