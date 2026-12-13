@@ -5,9 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/adanalife/tripbot/pkg/eventbus"
+	"github.com/adanalife/tripbot/pkg/events"
+	"github.com/adanalife/tripbot/pkg/gateway"
+	"github.com/adanalife/tripbot/pkg/users"
 	"github.com/adanalife/tripbot/pkg/video"
 )
 
@@ -66,6 +72,67 @@ func TestAnnounceNewFollower_RecordsFollowEvent(t *testing.T) {
 	}
 	if rec.Follows[0] != "viewer1" {
 		t.Errorf("follow username = %q, want viewer1", rec.Follows[0])
+	}
+}
+
+// The follow event carries who the follower is when the platform says: a zero
+// follower count is sent as zero, and no profile sends none of the fields.
+func TestAnnounceNewFollower_EventCarriesProfile(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	created := time.Date(2019, 3, 2, 10, 0, 0, 0, time.UTC)
+	app.Twitch = &recordingTwitch{
+		ProfileOK:     true,
+		ProfileResult: gateway.UserProfile{Followers: 0, CreatedAt: created, BroadcasterType: "affiliate"},
+	}
+	emitted := captureSubscriberEvents(t)
+
+	app.AnnounceNewFollower("Viewer1")
+
+	evs := emitted()
+	if len(evs) != 1 {
+		t.Fatalf("emitted %d subscriber events, want 1", len(evs))
+	}
+	ev := evs[0]
+	if ev.Followers == nil || *ev.Followers != 0 {
+		t.Errorf("Followers = %v, want a present 0", ev.Followers)
+	}
+	if ev.AccountCreatedAt != "2019-03-02T10:00:00Z" || ev.BroadcasterType != "affiliate" {
+		t.Errorf("profile fields = %q / %q", ev.AccountCreatedAt, ev.BroadcasterType)
+	}
+}
+
+// A follower the bot already knows arrives with their miles and guess record.
+func TestAnnounceNewFollower_EventCarriesMilesAndGuesses(t *testing.T) {
+	app, _, rec := subAnnounceApp(t)
+	app.Sessions = &recordingSessions{FindResult: users.User{ID: 1, Username: "viewer1"}, Miles: 12.5}
+	rec.GuessTotal, rec.GuessCorrect = 9, 4
+	emitted := captureSubscriberEvents(t)
+
+	app.AnnounceNewFollower("Viewer1")
+
+	evs := emitted()
+	if len(evs) != 1 {
+		t.Fatalf("emitted %d subscriber events, want 1", len(evs))
+	}
+	if ev := evs[0]; ev.Miles != 12.5 || ev.Guesses != 9 || ev.GuessesCorrect != 4 {
+		t.Errorf("miles/guesses = %v / %d / %d, want 12.5 / 9 / 4", ev.Miles, ev.Guesses, ev.GuessesCorrect)
+	}
+}
+
+func TestAnnounceNewFollower_NoProfileSendsTheBareEvent(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	app.Twitch = &recordingTwitch{}
+	emitted := captureSubscriberEvents(t)
+
+	app.AnnounceNewFollower("viewer1")
+
+	evs := emitted()
+	if len(evs) != 1 || evs[0].Username != "viewer1" {
+		t.Fatalf("events = %+v, want one follow naming viewer1", evs)
+	}
+	if evs[0].Followers != nil || evs[0].AccountCreatedAt != "" || evs[0].BroadcasterType != "" ||
+		evs[0].Miles != 0 || evs[0].Guesses != 0 {
+		t.Errorf("event carries profile fields with no profile: %+v", evs[0])
 	}
 }
 
@@ -155,6 +222,39 @@ func TestRecordRaid_RepeatWithinWindowIsFoldedIntoOne(t *testing.T) {
 	}
 	if evs := emitted(); len(evs) != 2 {
 		t.Errorf("subscriber events = %+v, want one per distinct raider", evs)
+	}
+}
+
+// countingChat and discardEvents are goroutine-safe stand-ins for the
+// recording fakes, for tests that call the app from several goroutines.
+type countingChat struct {
+	recordingChat
+	says atomic.Int32
+}
+
+func (c *countingChat) Say(string) { c.says.Add(1) }
+
+type discardEvents struct{ recordingEvents }
+
+func (*discardEvents) Raided(context.Context, events.Raid) error { return nil }
+
+// EventSub hands each event to its own goroutine, so a redelivered raid can
+// arrive alongside the original: the fold still thanks the raider once.
+func TestRecordRaid_ConcurrentRepeatsAreThankedOnce(t *testing.T) {
+	app := newTestApp(video.Video{ID: 77})
+	app.Events = &discardEvents{}
+	app.Video = nil // the recording fake logs its calls unguarded
+	chat := &countingChat{}
+	app.Chat = chat
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { app.RecordRaid("somechannel", 5) })
+	}
+	wg.Wait()
+
+	if got := chat.says.Load(); got != 1 {
+		t.Errorf("chat says = %d, want 1", got)
 	}
 }
 

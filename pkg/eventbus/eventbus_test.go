@@ -458,3 +458,90 @@ func TestEmitSubscriberEvent(t *testing.T) {
 		})
 	}
 }
+
+// TestPerPlatformEmits covers the retained per-platform snapshots: each must
+// publish on its own platform's leaf (a stream keeps one last value per
+// subject, so a shared leaf would let instances clobber one another), carry
+// the platform in the envelope, and stamp emitted_at.
+func TestPerPlatformEmits(t *testing.T) {
+	fixed := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	nowFn = func() time.Time { return fixed }
+	t.Cleanup(func() { nowFn = func() time.Time { return time.Now().UTC() } })
+	ctx := context.Background()
+
+	cases := []struct {
+		name        string
+		emit        func()
+		wantSubject string
+		wantFields  map[string]any
+	}{
+		{
+			name:        "obs.stream",
+			emit:        func() { EmitOBSStream(ctx, "prod", "youtube", "OBS_WEBSOCKET_OUTPUT_STARTED", true) },
+			wantSubject: "tripbot.prod.obs.stream.youtube",
+			wantFields:  map[string]any{"platform": "youtube", "state": "OBS_WEBSOCKET_OUTPUT_STARTED", "reachable": true},
+		},
+		{
+			name: "audio.bed",
+			emit: func() {
+				// A caller-supplied EmittedAt is overwritten by the emit time.
+				EmitAudioBed(ctx, "prod", AudioBed{Platform: "twitch", Bed: "radio", Playing: "album", Station: "groovesalad", EmittedAt: "stale"})
+			},
+			wantSubject: "tripbot.prod.audio.bed.twitch",
+			wantFields:  map[string]any{"platform": "twitch", "bed": "radio", "playing": "album", "station": "groovesalad"},
+		},
+		{
+			name: "flags.snapshot",
+			emit: func() {
+				EmitFeatureFlags(ctx, "stage", "facebook", []FeatureFlag{{Key: "weather", Enabled: true}})
+			},
+			wantSubject: "tripbot.stage.flags.snapshot.facebook",
+			wantFields:  map[string]any{"platform": "facebook"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := withRecorder(t)
+			tc.emit()
+
+			if len(rec.Publishes) != 1 {
+				t.Fatalf("expected 1 publish, got %d", len(rec.Publishes))
+			}
+			pub := rec.Publishes[0]
+			if pub.Subject != tc.wantSubject {
+				t.Errorf("subject = %q, want %q", pub.Subject, tc.wantSubject)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(pub.Payload, &got); err != nil {
+				t.Fatalf("payload not valid JSON: %v", err)
+			}
+			for k, want := range tc.wantFields {
+				if got[k] != want {
+					t.Errorf("%s = %v, want %v", k, got[k], want)
+				}
+			}
+			if got["emitted_at"] != fixed.Format(time.RFC3339Nano) {
+				t.Errorf("emitted_at = %v, want %q", got["emitted_at"], fixed.Format(time.RFC3339Nano))
+			}
+		})
+	}
+}
+
+func TestEmitFeatureFlags_CarriesTheFlags(t *testing.T) {
+	rec := withRecorder(t)
+	EmitFeatureFlags(context.Background(), "stage", "twitch", []FeatureFlag{
+		{Key: "weather", Enabled: true, EnabledForRoles: []string{"moderator"}},
+		{Key: "radio"},
+	})
+	if len(rec.Publishes) != 1 {
+		t.Fatalf("expected 1 publish, got %d", len(rec.Publishes))
+	}
+	var ev FeatureFlags
+	if err := json.Unmarshal(rec.Publishes[0].Payload, &ev); err != nil {
+		t.Fatalf("payload not valid JSON: %v", err)
+	}
+	if len(ev.Flags) != 2 || ev.Flags[0].Key != "weather" || !ev.Flags[0].Enabled ||
+		len(ev.Flags[0].EnabledForRoles) != 1 || ev.Flags[1].Key != "radio" || ev.Flags[1].Enabled {
+		t.Errorf("flags = %+v, want weather (on, moderators) then radio (off)", ev.Flags)
+	}
+}

@@ -14,19 +14,41 @@ import (
 
 // AnnounceNewFollower says a thank-you to a new follower in chat, logs a
 // follow event (the durable rows behind "followers gained"), and publishes a
-// follow event to the console. Wired from pkg/eventsub on channel.follow v2
-// events.
+// follow event to the console, carrying the follower's public profile when the
+// platform gives one. Wired from pkg/eventsub on channel.follow v2 events.
+// The quiet-follows switch skips only the thank-you.
 func (a *App) AnnounceNewFollower(username string) {
-	a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
-	instrumentation.Announcements.Inc(a.Platform, "follow")
+	if !a.emergency(context.Background(), quietFollowsFlagKey) {
+		a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
+		instrumentation.Announcements.Inc(a.Platform, "follow")
+	}
 	if err := a.Events.Follow(context.Background(), username); err != nil {
 		slog.ErrorContext(context.Background(), "error creating follow event", "err", err)
 	}
-	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, eventbus.SubscriberEvent{
+	ev := eventbus.SubscriberEvent{
 		Platform: a.Platform,
 		Kind:     "follow",
 		Username: username,
-	})
+	}
+	// The profile is read last, so a slow lookup delays only the console's
+	// copy. shortcut: looks up the lowercased display name, which is the login
+	// for all but localized names; pass the event's login through if those
+	// followers matter.
+	login := strings.ToLower(username)
+	if p, ok := a.Twitch.Profile(login); ok {
+		ev.Followers = &p.Followers
+		ev.BroadcasterType = p.BroadcasterType
+		if !p.CreatedAt.IsZero() {
+			ev.AccountCreatedAt = p.CreatedAt.UTC().Format(time.RFC3339)
+		}
+	}
+	// What the follower has already done here: a viewer the bot has never
+	// seen has no row, and sends neither field.
+	if u, err := a.Sessions.Find(context.Background(), login); err == nil {
+		ev.Miles = a.Sessions.CurrentMiles(context.Background(), u)
+	}
+	ev.Guesses, ev.GuessesCorrect = a.Events.GuessRecord(context.Background(), a.Platform, login)
+	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, ev)
 }
 
 // AnnounceSubscriber says a thank-you to a new subscriber, gives every
@@ -71,8 +93,8 @@ func giftWall(count int) string {
 
 // AnnounceGiftSub celebrates a gift once for the whole batch: a thank-you
 // sized to the gift with an emote wall, one mile per sub gifted to every
-// logged-in viewer (the total the per-recipient bonus used to add up to, in one
-// grant and one line), and a gift event to the console. count is how many subs
+// logged-in viewer (what a +1 per recipient would total, in one grant and one
+// line), and a gift event to the console. count is how many subs
 // were gifted in this event; gifter is empty (and isAnonymous true) for an
 // anonymous gift. Wired from pkg/eventsub on channel.subscription.gift events.
 // The recipients' subscribe events land separately and quietly (see
@@ -160,8 +182,10 @@ const raidFoldWindow = 5 * time.Minute
 func (a *App) RecordRaid(from string, viewers int) {
 	ctx := context.Background()
 	now := time.Now()
+	a.raidMu.Lock()
 	repeat := from == a.lastRaidFrom && now.Sub(a.lastRaidAt) < raidFoldWindow
 	a.lastRaidFrom, a.lastRaidAt = from, now
+	a.raidMu.Unlock()
 	if !repeat {
 		a.Chat.Say(fmt.Sprintf("Thank you for the raid, @%s; welcome to all %d raider(s) bleedPurple", from, viewers))
 		instrumentation.Announcements.Inc(a.Platform, "raid")

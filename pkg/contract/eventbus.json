@@ -142,6 +142,25 @@
           "message": {
             "type": "string"
           },
+          "followers": {
+            "type": "integer"
+          },
+          "account_created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "broadcaster_type": {
+            "type": "string"
+          },
+          "miles": {
+            "type": "number"
+          },
+          "guesses": {
+            "type": "integer"
+          },
+          "guesses_correct": {
+            "type": "integer"
+          },
           "emitted_at": {
             "type": "string",
             "format": "date-time"

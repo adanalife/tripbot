@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"time"
 
 	rot "github.com/adanalife/tripbot/pkg/rotator"
 	"github.com/gorilla/mux"
@@ -97,6 +98,27 @@ var onscreenRegistry = map[string]onscreenStyle{
 	SlugGPS: {
 		Name: SlugGPS, IsImage: true,
 	},
+	SlugWeather: {
+		// Server emits the icon and the temperature as HTML (see weatherView).
+		Name: SlugWeather, FontCSS: `"Trebuchet MS", sans-serif`, FontSizePx: 28, ColorCSS: "#ffffff", DropShadow: true,
+		RenderAsHTML: true,
+	},
+	SlugReply: {
+		// Server emits the card's HTML (see renderReply). Sized to read over
+		// video rather than inside the bottom strip the other text sits in.
+		Name: SlugReply, FontCSS: `"Trebuchet MS", sans-serif`, FontSizePx: 26, ColorCSS: "#ffffff",
+		RenderAsHTML: true,
+	},
+	SlugMinimap: {
+		// An image the server draws (see minimapSVG). Its content is the
+		// position it was drawn for, which the page uses to reload it.
+		Name: SlugMinimap, IsImage: true,
+	},
+	SlugGasGauge: {
+		// Server emits the bar's HTML (see renderGasGauge).
+		Name: SlugGasGauge, FontCSS: `"Trebuchet MS", sans-serif`, FontSizePx: 18, ColorCSS: "#ffffff",
+		RenderAsHTML: true,
+	},
 }
 
 // rotatorSides maps the two corner-rotator slugs to their Side, so styleFor can
@@ -148,6 +170,12 @@ func (s *Server) onscreensStateHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		out[slug] = view
 	}
+	now := time.Now()
+	out[SlugWeather] = weatherView(liveLocation.snapshot(now), s.weatherOnTurn(now))
+	// Last, so no overlay added to out above escapes it.
+	if s.cfg.IsProduction() {
+		hideUngraduated(out)
+	}
 	if err := json.NewEncoder(w).Encode(out); err != nil {
 		slog.ErrorContext(r.Context(), "encoding onscreens state", "err", err)
 	}
@@ -171,7 +199,8 @@ func (s *Server) onscreensRenderHandler(w http.ResponseWriter, r *http.Request) 
 }
 
 // onscreensAssetHandler serves the raw image bytes for image-type onscreens.
-// `gps` resolves to the embedded GPS overlay.
+// `gps` resolves to the embedded GPS overlay; `minimap` is drawn per request
+// from the last position the location feed reported.
 func (s *Server) onscreensAssetHandler(w http.ResponseWriter, r *http.Request) {
 	switch mux.Vars(r)["name"] {
 	case SlugGPS:
@@ -179,6 +208,12 @@ func (s *Server) onscreensAssetHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if _, err := w.Write(gpsPNG); err != nil {
 			slog.ErrorContext(r.Context(), "writing gps image", "err", err)
+		}
+	case SlugMinimap:
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "no-store")
+		if _, err := w.Write([]byte(s.minimapSVG())); err != nil {
+			slog.ErrorContext(r.Context(), "writing minimap image", "err", err)
 		}
 	default:
 		http.NotFound(w, r)

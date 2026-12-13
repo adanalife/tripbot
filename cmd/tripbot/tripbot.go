@@ -22,6 +22,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/eventsub"
 	"github.com/adanalife/tripbot/pkg/feature"
 	"github.com/adanalife/tripbot/pkg/gateway"
+	"github.com/adanalife/tripbot/pkg/ignorelist"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 	"github.com/adanalife/tripbot/pkg/locationfeed"
 	"github.com/adanalife/tripbot/pkg/natsclient"
@@ -317,6 +318,7 @@ func (t *Tripbot) Run() {
 	t.sessions.InitLeaderboard(context.Background())
 	t.startFeatureFlags(ctx)
 	t.startRotatorEditing()
+	t.startIgnoreList(ctx)
 	// Install the outbound chat client before anything that can post through
 	// it: EventSub's follow/sub announcements, the cron's rotators, and the
 	// chat.send subscriber all start below.
@@ -541,6 +543,19 @@ func (t *Tripbot) startRotatorEditing() {
 	t.rotatorStore = rotatorstore.New(database.GormDB())
 	t.srv.SetRotators(t.rotatorStore,
 		onscreensClient.New(natsclient.DefaultPublisher(), t.cfg.Environment, t.cfg.Platform))
+}
+
+// startIgnoreList loads this platform's chat ignore list and hands the one
+// in-memory copy to both readers: the chatbot, which checks every inbound
+// message against it, and the console's /api/chat/ignores. A failed load is
+// logged and the list starts empty, so the console can still add to it.
+func (t *Tripbot) startIgnoreList(ctx context.Context) {
+	list := ignorelist.New(database.GormDB(), t.cfg.Platform)
+	if err := list.Load(ctx); err != nil {
+		slog.ErrorContext(ctx, "couldn't load the chat ignore list", "err", err)
+	}
+	t.app.Ignores = list
+	t.srv.SetIgnores(list)
 }
 
 // ensureRotatorCopyPublished declares the rotator-copy last-value stream and
@@ -1371,8 +1386,12 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 	// Derived-state reconciler over the events table (all platforms' events,
 	// but only one instance should run it — the twitch gate above covers that).
 	// Singleton mode + the reconciler's own row lock make overlap harmless.
-	t.addJob(5*time.Minute, "rollups.Reconcile", func(ctx context.Context) { rollups.Reconcile(ctx, t.cfg) },
-		gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	// The tick that freezes a finished month announces its final boards.
+	t.addJob(5*time.Minute, "rollups.Reconcile", func(ctx context.Context) {
+		if rollups.Reconcile(ctx, t.cfg) {
+			t.app.AnnounceLastMonth(ctx)
+		}
+	}, gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	t.addJob(5*time.Minute, "chatbot.ShowRotatingLeaderboard", t.app.ShowRotatingLeaderboard)
 	t.addJob(5*time.Minute, "users.PrintCurrentSession", t.sessions.PrintCurrentSession)
 	t.addJob(5*time.Minute, "twitch.GetSubscribers", t.refreshSubscribers)

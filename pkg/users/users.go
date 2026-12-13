@@ -437,6 +437,18 @@ func (u *User) SetLastLocationTime() {
 	u.lastLocation = time.Now()
 }
 
+// SetLastLocationTime starts u's !guess cooldown and keeps the live session
+// entry in step: the command path runs on a per-message copy, so a write to u
+// alone is gone by the viewer's next message.
+func (s *Sessions) SetLastLocationTime(u *User) {
+	u.SetLastLocationTime()
+	s.mu.Lock()
+	if live, ok := s.loggedIn[u.Username]; ok {
+		live.lastLocation = u.lastLocation
+	}
+	s.mu.Unlock()
+}
+
 // create() inserts the DB record and reads it back, so the returned User
 // carries the assigned ID and the DB-defaulted columns. Any failure is
 // returned rather than folded into a zero User.

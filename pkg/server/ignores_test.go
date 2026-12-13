@@ -1,0 +1,92 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/adanalife/tripbot/pkg/ignorelist"
+	"github.com/gorilla/mux"
+)
+
+// fakeIgnores is an IgnoreStore seam recording what the handlers asked for.
+type fakeIgnores struct {
+	adds    []string
+	removes []string
+	d       time.Duration
+}
+
+func (f *fakeIgnores) Entries() []ignorelist.Entry {
+	return []ignorelist.Entry{{UserKey: "UC1", Username: "Spammer"}}
+}
+
+func (f *fakeIgnores) Add(_ context.Context, userID, username, _ string, d time.Duration) (ignorelist.Entry, error) {
+	f.adds = append(f.adds, ignorelist.Key(userID, username))
+	f.d = d
+	return ignorelist.Entry{UserKey: ignorelist.Key(userID, username), Username: username}, nil
+}
+
+func (f *fakeIgnores) Remove(_ context.Context, key string) error {
+	f.removes = append(f.removes, key)
+	return nil
+}
+
+func ignoresRouter(s *Server) *mux.Router {
+	r := mux.NewRouter()
+	r.Handle("/api/chat/ignores", http.HandlerFunc(s.ignoresHandler)).Methods("GET")
+	r.Handle("/api/chat/ignores", http.HandlerFunc(s.ignoreAddHandler)).Methods("POST")
+	r.Handle("/api/chat/ignores/{user_key}", http.HandlerFunc(s.ignoreRemoveHandler)).Methods("DELETE")
+	return r
+}
+
+func serveIgnores(s *Server, method, path, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	ignoresRouter(s).ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return rec
+}
+
+func TestIgnoresHandlers_UnavailableBeforeTheListLoads(t *testing.T) {
+	s := New(testConf)
+	for _, m := range []string{http.MethodGet, http.MethodPost} {
+		if rec := serveIgnores(s, m, "/api/chat/ignores", `{}`); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s = %d, want 503", m, rec.Code)
+		}
+	}
+}
+
+func TestIgnoresHandlers_ListAddRemove(t *testing.T) {
+	f := &fakeIgnores{}
+	s := New(testConf)
+	s.SetIgnores(f)
+
+	if rec := serveIgnores(s, http.MethodGet, "/api/chat/ignores", ""); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"user_key":"UC1"`) {
+		t.Errorf("GET = %d %s", rec.Code, rec.Body)
+	}
+	rec := serveIgnores(s, http.MethodPost, "/api/chat/ignores",
+		`{"username":"Bob","reason":"flood","duration_s":600}`)
+	if rec.Code != 200 || len(f.adds) != 1 || f.adds[0] != "name:bob" || f.d != 10*time.Minute {
+		t.Errorf("POST = %d %s, adds=%v d=%v", rec.Code, rec.Body, f.adds, f.d)
+	}
+	if rec := serveIgnores(s, http.MethodDelete, "/api/chat/ignores/name:bob", ""); rec.Code != 200 ||
+		len(f.removes) != 1 || f.removes[0] != "name:bob" {
+		t.Errorf("DELETE = %d, removes=%v", rec.Code, f.removes)
+	}
+}
+
+func TestIgnoreAddHandler_RefusesABodyWithNoOneOrANegativeDuration(t *testing.T) {
+	f := &fakeIgnores{}
+	s := New(testConf)
+	s.SetIgnores(f)
+	for _, body := range []string{`{}`, `{"username":"  "}`, `{"user_id":"1","duration_s":-5}`, `nope`} {
+		if rec := serveIgnores(s, http.MethodPost, "/api/chat/ignores", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("POST %s = %d, want 400", body, rec.Code)
+		}
+	}
+	if len(f.adds) != 0 {
+		t.Errorf("a refused body still wrote: %v", f.adds)
+	}
+}

@@ -301,6 +301,24 @@ func (c *Client) Followers(ctx context.Context) (int, error) {
 	return body.Total, nil
 }
 
+// UserProfile is what the platform says in public about one user: the size of
+// their own audience, the account's age, and its creator tier ("affiliate" /
+// "partner", empty for an ordinary account).
+type UserProfile struct {
+	Followers       int       `json:"followers"`
+	CreatedAt       time.Time `json:"created_at"`
+	BroadcasterType string    `json:"broadcaster_type"`
+}
+
+// UserProfile reads login's public profile (GET /v1/users/{login}/profile). A
+// gateway whose platform has no such read answers 404, which comes back as an
+// error like any other non-200.
+func (c *Client) UserProfile(ctx context.Context, login string) (UserProfile, error) {
+	var p UserProfile
+	err := c.getJSON(ctx, "/v1/users/"+url.PathEscape(login)+"/profile", &p)
+	return p, err
+}
+
 // InboundKind says what a viewer did. It mirrors the gateway's provider.InboundKind
 // — duplicated by hand across the two repos, same convention as the eventbus
 // envelopes; keep in sync.

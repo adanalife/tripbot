@@ -96,3 +96,30 @@ func videoMomentsHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 }
+
+// revertReportsHandler serves POST /api/footage/reports/revert: take every
+// mark one viewer set from chat on one platform off every clip, for the
+// console's user card. The body names the viewer as stored (lowercased) and
+// the platform; the answer says how many marks went.
+func revertReportsHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username string `json:"username"`
+		Platform string `json:"platform"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+		strings.TrimSpace(body.Username) == "" || strings.TrimSpace(body.Platform) == "" {
+		http.Error(w, `{"error":"body must set username and platform"}`, http.StatusBadRequest)
+		return
+	}
+	who := strings.ToLower(strings.TrimSpace(body.Username))
+	platform := strings.TrimSpace(body.Platform)
+	n, err := video.RemoveViewerMarks(r.Context(), who, platform)
+	if err != nil {
+		logQueryFailure(r.Context(), "reverting a viewer's marks failed", err, "username", who, "platform", platform)
+		http.Error(w, `{"error":"couldn't revert the marks"}`, http.StatusInternalServerError)
+		return
+	}
+	slog.InfoContext(r.Context(), "viewer marks reverted via console", "username", who, "platform", platform, "removed", n)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "removed": n})
+}

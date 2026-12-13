@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/adanalife/tripbot/pkg/database"
+	terrors "github.com/adanalife/tripbot/pkg/errors"
 	"github.com/adanalife/tripbot/pkg/helpers"
 	"github.com/adanalife/tripbot/pkg/natsclient"
 	"github.com/adanalife/tripbot/pkg/users"
@@ -22,9 +23,15 @@ import (
 // *distances* run high — the ceiling is calibrated against real corpus scores,
 // not the intuitive "close to 0" range.
 const (
-	// findEmbedTimeout bounds the NATS request to the embed responder. A cold
-	// responder embeds a query in well under a second; the headroom is slack.
-	findEmbedTimeout = 10 * time.Second
+	// findEmbedTimeout bounds the NATS request to the embed responder. A warm
+	// responder embeds a query in about 2 s and a cold one in a little over 3;
+	// the request runs inside the serial chat loop, so the bound is also how
+	// long a stuck responder can stall every other command.
+	findEmbedTimeout = 5 * time.Second
+	// findCooldown is the shortest gap between two !find searches,
+	// channel-wide. A hit also warps, but a miss doesn't, and each search
+	// holds the chat loop for the couple of seconds its embed takes.
+	findCooldown = 5 * time.Second
 	// findCandidatePool is how many nearest frames the pgvector search returns.
 	// !find jumps to a random distinct moment among them (below the ceiling)
 	// rather than always the single closest, so repeated !find <thing> tours
@@ -256,11 +263,28 @@ func pickFindHit(hits []SearchHit) SearchHit {
 	return moments[findRandIntn(len(moments))]
 }
 
+// findAllowed reports whether a !find search may run at now, channel-wide,
+// and if so records it.
+func (a *App) findAllowed(now time.Time) bool {
+	a.lastFindMu.Lock()
+	defer a.lastFindMu.Unlock()
+	if !a.lastFind.IsZero() && now.Sub(a.lastFind) < findCooldown {
+		return false
+	}
+	a.lastFind = now
+	return true
+}
+
 // findCmd implements !find: visual search over the dashcam corpus, jumping the
 // stream to the closest matching moment. Shares the playback-jump rate-limiter
 // with !timewarp / !jump so the playhead can't be yanked too often.
 func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	slog.InfoContext(ctx, "ran !find", "username", user.Username)
+
+	if !user.Broadcaster && a.emergency(ctx, findOffFlagKey) {
+		a.Reply(ctx, "Find is switched off right now, sorry!")
+		return
+	}
 
 	// Playout playback isn't wired up on the dev Mac (same guard as !jump).
 	if runningOnDarwin() {
@@ -269,11 +293,8 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	}
 
 	// rate-limit non-admins, shared with the other playback jumps.
-	if !user.Broadcaster {
-		if time.Since(lastTimewarpTime()) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	if len(params) == 0 {
@@ -290,6 +311,12 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
+	// Every search, hit or miss, spends the channel's find budget.
+	if !user.Broadcaster && !a.findAllowed(time.Now()) {
+		a.Reply(ctx, "One search at a time! Try again in a few seconds.")
+		return
+	}
+
 	// Acknowledge immediately — the embed + pgvector search can take several
 	// seconds, and without a reply the command looks dead. Remove once the
 	// search is consistently fast.
@@ -297,7 +324,7 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 
 	hit, err := a.findHit(ctx, query)
 	if errors.Is(err, errFindMiss) {
-		a.Reply(ctx, fmt.Sprintf("Couldn't find anything like %q 😔", query))
+		a.Reply(ctx, "Couldn't find anything like that 😔")
 		return
 	}
 	if err != nil {
@@ -305,8 +332,10 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
-	// Don't name the state — a viewer can still guess where this is.
-	a.Reply(ctx, fmt.Sprintf("Found %q! Jumping there...", query))
+	// Don't name the state — a viewer can still guess where this is. Nor the
+	// query: a reply carrying viewer text lets anyone put words in the bot's
+	// mouth, on the broadcast itself on TikTok and Instagram.
+	a.Reply(ctx, "Found it! Jumping there...")
 
 	if err := a.jumpToHit(ctx, user.Username, hit); err != nil {
 		a.Reply(ctx, "Found it, but couldn't jump there — sorry!")
@@ -353,7 +382,8 @@ func (a *App) jumpToHit(ctx context.Context, username string, hit SearchHit) err
 // Find is !find for an operator: the same search and jump with nothing said in
 // chat, answering with a verdict worth reading back instead. Unlike the chat
 // command it skips the rate limit (operators are admins) and names the state,
-// which only viewers playing along need kept from them.
+// which only viewers playing along need kept from them. A state's full name is
+// the state, as it is for the chat command.
 func (a *App) Find(ctx context.Context, query string) (ok bool, detail string) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -361,6 +391,9 @@ func (a *App) Find(ctx context.Context, query string) (ok bool, detail string) {
 	}
 	if runningOnDarwin() {
 		return false, "Find isn't available on this machine."
+	}
+	if helpers.StateToStateAbbrev(query) != "" {
+		return a.jumpToState(ctx, query)
 	}
 	hit, err := a.findHit(ctx, query)
 	if errors.Is(err, errFindMiss) {
@@ -377,4 +410,26 @@ func (a *App) Find(ctx context.Context, query string) (ok bool, detail string) {
 		return false, fmt.Sprintf("Found %s%s, but couldn't jump there.", query, where)
 	}
 	return true, fmt.Sprintf("Found %s%s. Jumping there.", query, where)
+}
+
+// jumpToState is !jump for an operator: a random clip from the named state,
+// with nothing said in chat and a verdict worth reading back.
+func (a *App) jumpToState(ctx context.Context, name string) (ok bool, detail string) {
+	state := helpers.NormalizeStateInput(name)
+	title := helpers.TitlecaseState(state)
+	vid, err := a.Video.FindRandomByState(ctx, state)
+	if errors.Is(err, terrors.ErrNoFootageForState) {
+		return false, fmt.Sprintf("No footage for %s yet.", title)
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "error from finding random video for state", "err", err)
+		return false, fmt.Sprintf("Couldn't look up footage for %s.", title)
+	}
+	if err := a.Playout.PlayFileInPlaylist(ctx, vid.File()); err != nil {
+		slog.ErrorContext(ctx, "error from Playout client", "err", err)
+		return false, fmt.Sprintf("Found footage for %s, but couldn't jump there.", title)
+	}
+	a.Video.GetCurrentlyPlaying(ctx)
+	setLastTimewarpTime(time.Now())
+	return true, fmt.Sprintf("Jumping to %s.", title)
 }
