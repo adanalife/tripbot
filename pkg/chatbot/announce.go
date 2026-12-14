@@ -130,6 +130,23 @@ func (a *App) AnnounceGiftSub(gifter string, count int, tier string, isAnonymous
 	})
 }
 
+// AnnounceCheer thanks a viewer for cheering bits. The cheer's message is not
+// repeated: the bot never echoes viewer text. Wired from pkg/eventsub on
+// channel.cheer events; username is empty (and isAnonymous true) for an
+// anonymous cheer.
+func (a *App) AnnounceCheer(username string, bits int, isAnonymous bool) {
+	who := "anonymous cheerer"
+	if !isAnonymous && username != "" {
+		who = "@" + username
+	}
+	amount := fmt.Sprintf("%d bits", bits)
+	if bits == 1 {
+		amount = "1 bit"
+	}
+	a.Chat.Say(fmt.Sprintf("Thank you for the %s, %s! bleedPurple", amount, who))
+	instrumentation.Announcements.Inc(a.Platform, "cheer")
+}
+
 // AnnounceResub thanks a returning subscriber who shared their resub in chat
 // and publishes a resub event to the console. cumulativeMonths is their total
 // months subscribed, streakMonths their consecutive run (0 when the viewer

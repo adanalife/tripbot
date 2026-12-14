@@ -158,6 +158,27 @@ func TestAnnounceNewFollower_NudgesCommands(t *testing.T) {
 	}
 }
 
+// --- AnnounceCheer ---
+
+// A cheer is thanked by name with the amount, and the viewer's cheer text is
+// never echoed back into chat.
+func TestAnnounceCheer_ThanksByNameWithoutEchoingTheMessage(t *testing.T) {
+	app, chat, _ := subAnnounceApp(t)
+
+	app.AnnounceCheer("bitsviewer", 100, false)
+	app.AnnounceCheer("", 1, true)
+
+	if len(chat.Says) != 2 {
+		t.Fatalf("says = %v, want one line per cheer", chat.Says)
+	}
+	if !strings.Contains(chat.Says[0], "@bitsviewer") || !strings.Contains(chat.Says[0], "100 bits") {
+		t.Errorf("thank-you = %q, want the cheerer and the amount", chat.Says[0])
+	}
+	if strings.Contains(chat.Says[1], "@") || !strings.Contains(chat.Says[1], "1 bit,") {
+		t.Errorf("anonymous thank-you = %q, want no @ and a singular bit", chat.Says[1])
+	}
+}
+
 // --- RecordRaid ---
 
 // An incoming raid records one raid event carrying the raiding channel and
