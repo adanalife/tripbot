@@ -1,8 +1,9 @@
 // Package followers records who unfollows the channel. No platform emits an
 // unfollow event, so Diff compares the gateway's current follower list against
 // the last one it stored (follower_snapshots) and writes an `unfollow` event
-// for every account that disappeared. New followers only update the snapshot:
-// the follow itself is recorded by the platform's own follow notice.
+// for every account that disappeared. A new follower on Twitch only updates the
+// snapshot, since EventSub's follow notice records the follow; elsewhere
+// (YouTube has no follow notice) the diff writes the `follow` event itself.
 package followers
 
 import (
@@ -94,6 +95,23 @@ func Diff(ctx context.Context, cfg *c.TripbotConfig, l Lister) error {
 		}
 		if err := db.Where("platform = ? AND user_id = ?", s.Platform, s.UserID).Delete(&snapshot{}).Error; err != nil {
 			return fmt.Errorf("drop follower snapshot %s: %w", s.UserID, err)
+		}
+	}
+
+	// Written before the upsert for the same reason: a failure re-reports a
+	// follow next run (follows are counted DISTINCT) rather than losing it.
+	if len(stored) > 0 && cfg.Platform != "twitch" {
+		known := make(map[string]bool, len(stored))
+		for _, s := range stored {
+			known[s.UserID] = true
+		}
+		for _, r := range rows {
+			if known[r.UserID] {
+				continue
+			}
+			if err := events.DiffFollow(ctx, cfg, r.Login, r.UserID, r.FollowedAt); err != nil {
+				return fmt.Errorf("record follow %s: %w", r.UserID, err)
+			}
 		}
 	}
 
