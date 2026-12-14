@@ -185,6 +185,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 			notificationFrame("channel.subscription.message",
 				`{"user_name":"resubber","tier":"3000","cumulative_months":12,"streak_months":3,"message":{"text":"hi dana"}}`),
 			notificationFrame("channel.raid", `{"from_broadcaster_user_name":"raider","viewers":77}`),
+			notificationFrame("channel.cheer", `{"user_name":"cheerer","bits":100,"is_anonymous":false,"message":"cheer100 hi"}`),
 		},
 	}
 	cfg := f.start(t)
@@ -214,6 +215,9 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 			record("resub " + u + " " + strconv.Itoa(cum) + "/" + strconv.Itoa(streak) + " " + tier + " " + msg)
 		},
 		OnRaid: func(from string, viewers int) { record("raid " + from + " " + strconv.Itoa(viewers)) },
+		OnCheer: func(u string, bits int, anon bool) {
+			record("cheer " + u + " " + strconv.Itoa(bits) + " " + strconv.FormatBool(anon))
+		},
 	}
 
 	// The close ends the session, and a lost session is an error however it
@@ -223,6 +227,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 	}
 
 	want := []string{
+		"cheer cheerer 100 false",
 		"follow follower",
 		"gift gifter 5 1000 true",
 		"raid raider 77",
@@ -255,6 +260,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 		"channel.subscription.gift":    {"1", bcast},
 		"channel.subscription.message": {"1", bcast},
 		"channel.raid":                 {"1", map[string]string{"to_broadcaster_user_id": "42"}},
+		"channel.cheer":                {"1", bcast},
 	}
 	reqs := f.requests()
 	if len(reqs) != len(wantSubs) {
