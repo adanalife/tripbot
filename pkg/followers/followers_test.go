@@ -109,6 +109,47 @@ func TestDiffKeepsPlatformsApart(t *testing.T) {
 	}
 }
 
+// YouTube has no follow notice, so the diff records its follows: one for each
+// id new since the last reading, none on the seeding run, and none on Twitch,
+// where EventSub records them.
+func TestDiffRecordsFollowsOffTwitch(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	newcomer := gateway.Follower{ID: "UC_c", Login: "carol", FollowedAt: at}
+	yt := &fakeLister{lists: [][]gateway.Follower{
+		followers("UC_a", "UC_b"),
+		append(followers("UC_a", "UC_b"), newcomer),
+		append(followers("UC_a", "UC_b"), newcomer),
+	}}
+	tw := &fakeLister{lists: [][]gateway.Follower{followers("1"), followers("1", "2")}}
+	for range 3 {
+		if err := Diff(ctx, &c.TripbotConfig{Platform: "youtube"}, yt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := Diff(ctx, &c.TripbotConfig{Platform: "twitch"}, tw); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var got []unfollowRow
+	if err := db.Raw(`SELECT username, platform, meta::text AS meta FROM events WHERE event = 'follow' ORDER BY id`).Scan(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Username != "carol" || got[0].Platform != "youtube" {
+		t.Fatalf("follows = %+v; want just carol on youtube", got)
+	}
+	var meta struct {
+		UserID     string    `json:"user_id"`
+		FollowedAt time.Time `json:"followed_at"`
+	}
+	if err := json.Unmarshal([]byte(got[0].Meta), &meta); err != nil || meta.UserID != "UC_c" || !meta.FollowedAt.Equal(at) {
+		t.Errorf("meta = %s (%v); want user_id UC_c and followed_at %s", got[0].Meta, err, at)
+	}
+}
+
 // A read that loses most of the channel, or comes back empty, is a bad read,
 // not churn: it must error and leave the snapshot to compare against next time.
 func TestDiffRefusesAMassDrop(t *testing.T) {

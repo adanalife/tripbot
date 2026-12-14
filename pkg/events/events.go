@@ -122,6 +122,26 @@ func Follow(ctx context.Context, cfg *c.TripbotConfig, user string) error {
 	return record(ctx, cfg, Event{Username: user, Event: "follow"})
 }
 
+// diffFollowMeta is the meta payload of a follow the follower diff noticed.
+// FollowedAt is the platform's own subscription time; date_created is when the
+// diff saw it, up to one diff interval later.
+type diffFollowMeta struct {
+	UserID     string     `json:"user_id"`
+	FollowedAt *time.Time `json:"followed_at,omitempty"`
+}
+
+// DiffFollow records a follow the follower diff (pkg/followers) noticed, for a
+// platform with no follow notice of its own (YouTube). Same `follow` event as
+// Follow, with the account id and the platform's follow time in meta.
+func DiffFollow(ctx context.Context, cfg *c.TripbotConfig, user, userID string, followedAt *time.Time) error {
+	payload, err := json.Marshal(diffFollowMeta{UserID: userID, FollowedAt: followedAt})
+	if err != nil {
+		return err
+	}
+	meta := string(payload)
+	return record(ctx, cfg, Event{Username: user, Event: "follow", Meta: &meta})
+}
+
 // unfollowMeta is an unfollow event's meta payload. LastSeen is the last
 // follower diff that still saw the account, so the unfollow happened between
 // it and the row's date_created.
