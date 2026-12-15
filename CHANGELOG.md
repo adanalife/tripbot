@@ -9,6 +9,13 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.24.0] — 2026-12-14
+
+### Chatbot
+
+- YouTube follows are recorded as `follow` events, noticed by the follower diff since YouTube sends no follow notice. ([#1897](https://github.com/adanalife/tripbot/pull/1897))
+- Cheers are thanked in chat: the bot subscribes to `channel.cheer` and thanks the cheerer by name with the amount (anonymous cheers stay anonymous). Needs `bits:read` on the broadcaster grant. ([#1898](https://github.com/adanalife/tripbot/pull/1898))
+
 ## [v6.23.0] — 2026-12-13
 
 ### Chatbot
