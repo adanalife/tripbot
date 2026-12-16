@@ -410,8 +410,12 @@ func (a *App) locationCmd(ctx context.Context, user *users.User, _ []string) {
 }
 
 // noteReveal remembers that user just told chat the van is in state, for
-// recordGuess to stamp onto the guesses at that state that follow.
+// recordGuess to stamp onto the guesses at that state that follow. A reveal
+// that named no state gave nothing away, so it leaves the last one standing.
 func (a *App) noteReveal(user *users.User, command, state string) {
+	if state == "" {
+		return
+	}
 	a.lastRevealMu.Lock()
 	a.lastReveal = reveal{by: user.Username, command: command, state: state, at: time.Now()}
 	a.lastRevealMu.Unlock()
