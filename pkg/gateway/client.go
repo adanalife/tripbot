@@ -411,6 +411,9 @@ type InboundChatMessage struct {
 	// Color is the sender's chosen name color as "#RRGGBB"; empty when they
 	// never picked one, and on every platform but Twitch.
 	Color string `json:"color,omitempty"`
+	// ReceivedAt is when the gateway took the message off the platform's
+	// stream; zero from a gateway that polls its platform.
+	ReceivedAt time.Time `json:"received_at,omitzero"`
 }
 
 // InboundReply is the parent of a threaded reply: the id a reply send takes,
