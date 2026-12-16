@@ -107,7 +107,9 @@ func Init(ctx context.Context, serviceName, serviceVersion string) (ShutdownFunc
 	otel.SetLoggerProvider(lp)
 
 	consoleHandler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
-	otelHandler := otelslog.NewHandler(serviceName, otelslog.WithLoggerProvider(lp))
+	// Debug stays out of Loki like it stays off stderr: the per-poll access
+	// log for /onscreens/state.json alone is ~3M records a day.
+	otelHandler := minLevel{otelslog.NewHandler(serviceName, otelslog.WithLoggerProvider(lp)), slog.LevelInfo}
 	// Sentry handler chain. Error+ becomes a captured event (subject to
 	// the BeforeSend throttle in pkg/errors); Info/Warn becomes a
 	// breadcrumb that attaches to the next event for context, no quota
@@ -255,6 +257,24 @@ func (w slogWriter) Write(p []byte) (int, error) {
 	msg := strings.TrimRight(string(p), "\n")
 	slog.Default().Log(context.Background(), w.level, msg)
 	return len(p), nil
+}
+
+// minLevel drops records below min before they reach the wrapped handler.
+type minLevel struct {
+	slog.Handler
+	min slog.Level
+}
+
+func (h minLevel) Enabled(ctx context.Context, level slog.Level) bool {
+	return level >= h.min && h.Handler.Enabled(ctx, level)
+}
+
+func (h minLevel) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return minLevel{h.Handler.WithAttrs(attrs), h.min}
+}
+
+func (h minLevel) WithGroup(name string) slog.Handler {
+	return minLevel{h.Handler.WithGroup(name), h.min}
 }
 
 // multiHandler fans slog records out to multiple handlers.
