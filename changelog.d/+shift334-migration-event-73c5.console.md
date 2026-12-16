@@ -1,0 +1,1 @@
+A database migration is now recorded: at boot each instance writes a `deploy` event for the `schema` component carrying the migration version, so the console's audit page shows when a schema change arrived beside the deploys.

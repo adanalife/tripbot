@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/database"
 	terrors "github.com/adanalife/tripbot/pkg/errors"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
@@ -36,6 +37,44 @@ func (t *Tripbot) recordDeploy(ctx context.Context) {
 		slog.InfoContext(ctx, "recorded deploy event", "component", "tripbot", "version", t.version)
 	}
 }
+
+// schemaComponent is the deploy-event component a migration is recorded under.
+const schemaComponent = "schema"
+
+// schemaVersionLabel is the version a schema deploy row carries: the migration
+// number, marked when golang-migrate left it dirty.
+func schemaVersionLabel(version int64, dirty bool) string {
+	if dirty {
+		return fmt.Sprintf("%d dirty", version)
+	}
+	return fmt.Sprint(version)
+}
+
+// recordSchemaDeploy lands the migration the database is on as a deploy event
+// for the schema component. golang-migrate keeps only the current version, so
+// the history of when each one arrived has to be written as it happens; the
+// migrate initContainer has already run by the time this process starts, and
+// events.Deploy's dedup makes a boot on an unchanged schema record nothing.
+// Best-effort like recordDeploy.
+func (t *Tripbot) recordSchemaDeploy(ctx context.Context) {
+	version, dirty, err := readSchemaVersion(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "couldn't read the schema version", "err", err)
+		return
+	}
+	label := schemaVersionLabel(version, dirty)
+	recorded, err := events.Deploy(ctx, t.cfg, schemaComponent, label)
+	switch {
+	case errors.Is(err, terrors.ErrReadOnly):
+	case err != nil:
+		slog.ErrorContext(ctx, "error recording deploy event", "err", err, "component", schemaComponent)
+	case recorded:
+		slog.InfoContext(ctx, "recorded deploy event", "component", schemaComponent, "version", label)
+	}
+}
+
+// readSchemaVersion is the seam recordSchemaDeploy reads the database through.
+var readSchemaVersion = database.SchemaVersion
 
 // onscreensDeployInterval paces the read of onscreens-server's version: the
 // most an onscreens rollout's deploy row lags the rollout itself.

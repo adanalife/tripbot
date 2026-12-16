@@ -296,6 +296,7 @@ func (t *Tripbot) Run() {
 	t.findInitialVideo()
 	// after findInitialVideo: its DB round-trip proves the DB is reachable
 	t.recordDeploy(ctx)
+	t.recordSchemaDeploy(ctx)
 	instrumentation.ChannelLive.OnTransition = t.streamTransitionHook() // before any liveness poll starts below
 	go t.reportOrphanedSessions(ctx, time.Now())
 	t.app.Video = chatbot.NewVideoAdapter(t.player, t.cfg.Corpora)          // commands read the same Player the cron refreshes
