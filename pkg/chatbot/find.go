@@ -322,6 +322,14 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	// search is consistently fast.
 	a.Reply(ctx, fmt.Sprintf("@%s 👀", user.Username))
 
+	// The search runs off the chat loop, which handles one message at a time:
+	// held here, every message behind this one would wait out the embed.
+	a.finds.Go(func() { a.searchAndJump(ctx, user.Username, query) })
+}
+
+// searchAndJump is the slow half of !find: the search, then the verdict in
+// chat and the jump.
+func (a *App) searchAndJump(ctx context.Context, username, query string) {
 	hit, err := a.findHit(ctx, query)
 	if errors.Is(err, errFindMiss) {
 		a.Reply(ctx, "Couldn't find anything like that 😔")
@@ -337,7 +345,7 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	// mouth, on the broadcast itself on TikTok and Instagram.
 	a.Reply(ctx, "Found it! Jumping there...")
 
-	if err := a.jumpToHit(ctx, user.Username, hit); err != nil {
+	if err := a.jumpToHit(ctx, username, hit); err != nil {
 		a.Reply(ctx, "Found it, but couldn't jump there — sorry!")
 	}
 }

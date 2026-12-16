@@ -160,6 +160,8 @@ type App struct {
 	// lastFind is when the last !find search ran, channel-wide.
 	lastFindMu sync.Mutex
 	lastFind   time.Time
+	// finds tracks the !find searches running off the chat loop.
+	finds sync.WaitGroup
 	// lastReveal is the most recent chat command that named where the van is
 	// (!location, !state, or a !jump to a named state), so a guess at that
 	// state soon after is stamped with who gave the answer away and how long
