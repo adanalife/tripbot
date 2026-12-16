@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,5 +89,30 @@ func TestIgnoreAddHandler_RefusesABodyWithNoOneOrANegativeDuration(t *testing.T)
 	}
 	if len(f.adds) != 0 {
 		t.Errorf("a refused body still wrote: %v", f.adds)
+	}
+}
+
+// failingIgnores is an IgnoreStore whose writes fail, as when postgres is down.
+type failingIgnores struct{ fakeIgnores }
+
+func (failingIgnores) Add(context.Context, string, string, string, time.Duration) (ignorelist.Entry, error) {
+	return ignorelist.Entry{}, errors.New("db down")
+}
+
+func (failingIgnores) Remove(context.Context, string) error { return errors.New("db down") }
+
+// A write the store refused must not answer ok: the console would show a
+// viewer as ignored (or lifted) while the bot goes on as before.
+func TestIgnoresHandlers_AFailedWriteIsA500(t *testing.T) {
+	s := New(testConf)
+	s.SetIgnores(&failingIgnores{})
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/chat/ignores", `{"username":"Bob"}`},
+		{http.MethodDelete, "/api/chat/ignores/name:bob", ""},
+	} {
+		rec := serveIgnores(s, tc.method, tc.path, tc.body)
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), `"ok":true`) {
+			t.Errorf("%s = %d %s, want a 500 with no ok", tc.method, rec.Code, rec.Body)
+		}
 	}
 }

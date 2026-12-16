@@ -1,6 +1,8 @@
 package ignorelist
 
 import (
+	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -103,5 +105,133 @@ func TestAddLoadRemoveRoundTrips(t *testing.T) {
 	}
 	if fresh.Ignored("UC1", "") {
 		t.Error("Remove left the row in the table")
+	}
+}
+
+// The console's ignore action has to bite on the list the chatbot is already
+// holding: the bot loads the table once at boot.
+func TestAddAppliesWithoutAReload(t *testing.T) {
+	l := New(testdb.New(t), "youtube")
+	if _, err := l.Add(t.Context(), "UC1", "Spammer", "", 0); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if !l.Ignored("UC1", "") {
+		t.Error("an added ignore doesn't apply until the next Load")
+	}
+}
+
+// Re-adding a viewer replaces the reason and the expiry in both directions:
+// a timed ignore made permanent, and a permanent one given an end.
+func TestReAddReplacesReasonAndExpiry(t *testing.T) {
+	db := testdb.New(t)
+	ctx := t.Context()
+	l := New(db, "youtube")
+	reload := func() *List {
+		t.Helper()
+		fresh := New(db, "youtube")
+		if err := fresh.Load(ctx); err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		return fresh
+	}
+
+	if _, err := l.Add(ctx, "UC1", "Spammer", "first", time.Hour); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, err := l.Add(ctx, "UC1", "Spammer", "second", 0); err != nil {
+		t.Fatalf("re-Add: %v", err)
+	}
+	if e := reload().Entries(); len(e) != 1 || e[0].Reason != "second" || e[0].ExpiresAt != nil {
+		t.Errorf("after making it permanent: %+v, want one row, reason second, no expiry", e)
+	}
+
+	if _, err := l.Add(ctx, "UC1", "Spammer", "third", time.Hour); err != nil {
+		t.Fatalf("re-Add: %v", err)
+	}
+	if e := reload().Entries(); len(e) != 1 || e[0].Reason != "third" || e[0].ExpiresAt == nil {
+		t.Errorf("after giving it an end: %+v, want one row, reason third, an expiry", e)
+	}
+}
+
+// The same key can be ignored on two platforms; lifting one leaves the other.
+func TestRemoveIsScopedToItsPlatform(t *testing.T) {
+	db := testdb.New(t)
+	ctx := t.Context()
+	yt, tw := New(db, "youtube"), New(db, "twitch")
+	for _, l := range []*List{yt, tw} {
+		if _, err := l.Add(ctx, "", "Spammer", "", 0); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	}
+	if err := yt.Remove(ctx, "name:spammer"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	fresh := New(db, "twitch")
+	if err := fresh.Load(ctx); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !fresh.Ignored("", "Spammer") {
+		t.Error("lifting the youtube ignore deleted the twitch row")
+	}
+}
+
+func TestAddRefusesAViewerWithNoIDOrName(t *testing.T) {
+	db := testdb.New(t)
+	l := New(db, "youtube")
+	if _, err := l.Add(t.Context(), " ", " ", "flood", 0); err == nil {
+		t.Error("Add with no id and no name returned nil, want an error")
+	}
+	var rows int64
+	if err := db.Model(&Entry{}).Count(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 || len(l.Entries()) != 0 {
+		t.Errorf("a refused Add still wrote: %d rows, %+v in memory", rows, l.Entries())
+	}
+}
+
+// A write that fails leaves the in-memory list as it was, so the bot and the
+// table can't disagree about who is ignored.
+func TestAFailedWriteLeavesTheListAsItWas(t *testing.T) {
+	l := New(testdb.New(t), "youtube")
+	if _, err := l.Add(t.Context(), "UC1", "Spammer", "", 0); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	dead, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := l.Add(dead, "UC2", "Other", "", 0); err == nil {
+		t.Error("Add on a dead context returned nil, want the write error")
+	}
+	if l.Ignored("UC2", "") {
+		t.Error("an Add whose write failed still ignores the viewer")
+	}
+	if err := l.Remove(dead, "UC1"); err == nil {
+		t.Error("Remove on a dead context returned nil, want the write error")
+	}
+	if !l.Ignored("UC1", "") {
+		t.Error("a Remove whose write failed still lifted the ignore")
+	}
+	if err := l.Load(dead); err == nil {
+		t.Error("Load on a dead context returned nil, want the read error")
+	}
+	if !l.Ignored("UC1", "") {
+		t.Error("a Load that failed emptied the list")
+	}
+}
+
+func TestEntriesAreNewestFirst(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	l := New(nil, "twitch")
+	l.now = func() time.Time { return now }
+	for i, k := range []string{"b", "c", "a"} {
+		l.entries[k] = Entry{UserKey: k, CreatedAt: now.Add(time.Duration(i) * time.Minute)}
+	}
+	var got []string
+	for _, e := range l.Entries() {
+		got = append(got, e.UserKey)
+	}
+	if want := []string{"a", "c", "b"}; !slices.Equal(got, want) {
+		t.Errorf("Entries() order = %v, want %v", got, want)
 	}
 }
