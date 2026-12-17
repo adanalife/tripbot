@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,6 +148,28 @@ func TestDiffRecordsFollowsOffTwitch(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(got[0].Meta), &meta); err != nil || meta.UserID != "UC_c" || !meta.FollowedAt.Equal(at) {
 		t.Errorf("meta = %s (%v); want user_id UC_c and followed_at %s", got[0].Meta, err, at)
+	}
+}
+
+// A follow the events table refuses must fail the diff before the snapshot is
+// saved: swallowed, the newcomer would be in the snapshot with no follow row,
+// and no later run would report them.
+func TestDiffSurfacesAFollowWriteError(t *testing.T) {
+	testdb.New(t)
+	ctx := context.Background()
+	// Postgres refuses a NUL byte in text, which fails the follow insert.
+	unwritable := gateway.Follower{ID: "UC_c", Login: "car\x00ol"}
+	yt := &fakeLister{lists: [][]gateway.Follower{
+		followers("UC_a"),
+		append(followers("UC_a"), unwritable),
+	}}
+	cfg := &c.TripbotConfig{Platform: "youtube"}
+	if err := Diff(ctx, cfg, yt); err != nil {
+		t.Fatal(err)
+	}
+	err := Diff(ctx, cfg, yt)
+	if err == nil || !strings.Contains(err.Error(), "record follow UC_c") {
+		t.Fatalf("Diff = %v; want the follow write's error", err)
 	}
 }
 
