@@ -24,6 +24,11 @@ var (
 		// the 4-query GetScore chain).
 		0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 	)
+	chatWait = mustHistogram(
+		"tripbot_chat_wait_seconds",
+		"How long an inbound chat message waited between the gateway receiving it and tripbot starting to handle it, in seconds, labeled by service_platform. Chat is handled one message at a time, so a flood or a slow command shows up here as a growing wait, never as an error. Recorded only for messages the gateway stamps with a receive time.",
+		0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+	)
 	tripbotEvents             = mustCounter("tripbot_events_total", "Total rows written to the events table, labeled by event and by service_platform. Every kind in the event taxonomy counts here — logins, logouts, follows, command runs, deploys, watchdog transitions, state crossings.")
 	announcements             = mustCounter("tripbot_announcements_total", "Total viewer-milestone shouts posted to chat, labeled by kind (follow|sub|gift|resub|raid|cheer) and by service_platform. Pairs with tripbot_events_total to cover the one leg of the EventSub path nothing else watches: a notice that persists its row but never lands a shout means outbound chat is wedged. A shout's only other trace is ordinary bot chat text, which no query can tell apart from any other line the bot says without matching on its wording.")
 	backgroundAudioSelections = mustCounter("tripbot_background_audio_selections_total", "Total background-audio bed switches, labeled by bed (radio|carhum) and platform — answers what the stream has been playing and how often it changes")
@@ -67,6 +72,10 @@ var ChatCommands = chatCommandsCounter{counter: chatCommands}
 // calling ChatCommandDuration.Observe(commandName, seconds) — typically with
 // time.Since(start).Seconds() right after the handler returns.
 var ChatCommandDuration = commandDurationHistogram{h: chatCommandDuration}
+
+// ChatWait exposes the chat-wait histogram. Record by calling
+// ChatWait.Observe(platform, seconds) as a message's handling starts.
+var ChatWait = chatWaitHistogram{h: chatWait}
 
 // Events exposes the events-table counter. Record by calling
 // Events.Inc(event, platform) right after the row is persisted — the platform
@@ -215,6 +224,12 @@ type commandDurationHistogram struct{ h metric.Float64Histogram }
 
 func (d commandDurationHistogram) Observe(command string, seconds float64) {
 	d.h.Record(context.Background(), seconds, metric.WithAttributes(attribute.String("command", command)))
+}
+
+type chatWaitHistogram struct{ h metric.Float64Histogram }
+
+func (c chatWaitHistogram) Observe(platform string, seconds float64) {
+	c.h.Record(context.Background(), seconds, platformAttr(platform))
 }
 
 type eventsCounter struct{ counter metric.Int64Counter }

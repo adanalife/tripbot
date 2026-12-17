@@ -699,6 +699,9 @@ type IncomingMessage struct {
 	// Text. Only Twitch reports either.
 	Badges map[string]int
 	Emotes []eventbus.Emote
+	// ReceivedAt is when the gateway received the message, zero when it
+	// doesn't say.
+	ReceivedAt time.Time
 }
 
 // HandleMessage processes one inbound chat message: records it (Loki + the
@@ -712,6 +715,9 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 
 	// increment the Prometheus counter
 	instrumentation.ChatMessages.Inc()
+	if !msg.ReceivedAt.IsZero() {
+		instrumentation.ChatWait.Observe(a.Platform, time.Since(msg.ReceivedAt).Seconds())
+	}
 
 	// Tally for the chat-rate sample. Every inbound message counts — commands
 	// and bots' messages included, since the per-tick total is an aggregate
