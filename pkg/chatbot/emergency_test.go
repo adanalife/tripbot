@@ -129,16 +129,16 @@ func TestRunCommand_NoRepliesSwitch(t *testing.T) {
 		app.repliesOnScreen = true
 		chat := &recordingChat{}
 		rec := &recordingEvents{}
-		ons := &recordingOnscreens{}
-		app.Chat, app.Events, app.Onscreens = chat, rec, ons
+		overlay := &recordingOnscreens{}
+		app.Chat, app.Events, app.Onscreens = chat, rec, overlay
 		app.Flags = &recordingFlags{Set: map[string]bool{noRepliesFlagKey: on}}
 
 		ctx := withAsker(context.Background(), "viewer")
 		app.runCommand(ctx, newTestUser("viewer"), "!help")
 
 		want := map[bool]int{true: 0, false: 1}[on]
-		if len(chat.Says) != want || len(ons.Calls) != want {
-			t.Errorf("no-replies %v: says=%v overlay=%v, want %d each", on, chat.Says, ons.Calls, want)
+		if len(chat.Says) != want || len(overlay.Calls) != want {
+			t.Errorf("no-replies %v: says=%v overlay=%v, want %d each", on, chat.Says, overlay.Calls, want)
 		}
 		if len(rec.Runs) != 1 {
 			t.Errorf("no-replies %v: runs = %d, want the command to still run", on, len(rec.Runs))
@@ -228,8 +228,8 @@ func TestAnnounceNewFollower_QuietFollowsSwitch(t *testing.T) {
 func TestNoNamesOnScreenSwitch(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		app := newTestApp(video.Video{})
-		ons := &recordingOnscreens{}
-		app.Onscreens = ons
+		overlay := &recordingOnscreens{}
+		app.Onscreens = overlay
 		app.Flags = &recordingFlags{Set: map[string]bool{noNamesFlagKey: on, timewarpCreditFlagKey: true}}
 
 		app.showTimewarpOverlay(context.Background(), "viewer")
@@ -239,8 +239,8 @@ func TestNoNamesOnScreenSwitch(t *testing.T) {
 			true:  {`ShowTimewarp("")`},
 			false: {`ShowTimewarp("viewer")`, `ShowLeaderboard("Month Miles", 0 rows)`},
 		}[on]
-		if fmt.Sprint(ons.Calls) != fmt.Sprint(want) {
-			t.Errorf("no-names %v: overlay = %v, want %v", on, ons.Calls, want)
+		if fmt.Sprint(overlay.Calls) != fmt.Sprint(want) {
+			t.Errorf("no-names %v: overlay = %v, want %v", on, overlay.Calls, want)
 		}
 	}
 }
