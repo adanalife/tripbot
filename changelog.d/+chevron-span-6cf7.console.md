@@ -1,0 +1,1 @@
+Trend chevrons on the insight and song boards compare a window with the same number of days before it, so a 90-day board is set beside the previous 90 days instead of the same window a day earlier. All time still compares with a day ago.
