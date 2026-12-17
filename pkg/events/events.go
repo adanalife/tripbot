@@ -102,9 +102,13 @@ func Logout(ctx context.Context, cfg *c.TripbotConfig, user string, sessionID uu
 // Subscribe records that a viewer's subscription began (Twitch
 // channel.subscribe — initial subs and gift-sub recipients). Paired with
 // Unsubscribe it bounds a viewer's subscribed interval, which is what the 5%
-// miles bonus keys off. No session_id: this isn't a login/logout.
-func Subscribe(ctx context.Context, cfg *c.TripbotConfig, user string) error {
-	return record(ctx, cfg, Event{Username: user, Event: "subscribe"})
+// miles bonus keys off. No session_id: this isn't a login/logout. airing is
+// the footage on screen when the notice arrived, which is what pairs a sub
+// against the clip that earned it.
+func Subscribe(ctx context.Context, cfg *c.TripbotConfig, user string, airing Airing) error {
+	e := Event{Username: user, Event: "subscribe"}
+	airing.apply(&e)
+	return record(ctx, cfg, e)
 }
 
 // Unsubscribe records that a viewer's subscription ended (Twitch
@@ -117,9 +121,13 @@ func Unsubscribe(ctx context.Context, cfg *c.TripbotConfig, user string) error {
 // Follow records that a viewer followed the channel (Twitch channel.follow).
 // The durable record behind "followers gained": the EventSub notice otherwise
 // only produces a chat shout, so an unwritten follow is unrecoverable. Count
-// with DISTINCT username — refollow churn fires the notice again.
-func Follow(ctx context.Context, cfg *c.TripbotConfig, user string) error {
-	return record(ctx, cfg, Event{Username: user, Event: "follow"})
+// with DISTINCT username — refollow churn fires the notice again. airing is
+// the footage on screen when the notice arrived, which is what pairs a follow
+// against the clip that earned it.
+func Follow(ctx context.Context, cfg *c.TripbotConfig, user string, airing Airing) error {
+	e := Event{Username: user, Event: "follow"}
+	airing.apply(&e)
+	return record(ctx, cfg, e)
 }
 
 // diffFollowMeta is the meta payload of a follow the follower diff noticed.
@@ -132,7 +140,9 @@ type diffFollowMeta struct {
 
 // DiffFollow records a follow the follower diff (pkg/followers) noticed, for a
 // platform with no follow notice of its own (YouTube). Same `follow` event as
-// Follow, with the account id and the platform's follow time in meta.
+// Follow, with the account id and the platform's follow time in meta. No
+// airing context: the diff sees a follow up to one interval after it happened,
+// so the clip on screen by then is not the one the viewer followed on.
 func DiffFollow(ctx context.Context, cfg *c.TripbotConfig, user, userID string, followedAt *time.Time) error {
 	payload, err := json.Marshal(diffFollowMeta{UserID: userID, FollowedAt: followedAt})
 	if err != nil {

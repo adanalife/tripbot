@@ -71,10 +71,10 @@ func TestEventLogHandler_FiltersAndShape(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(events.Follow(ctx, cfg, "alice"))
-	must(events.Subscribe(ctx, cfg, "alice"))
+	must(events.Follow(ctx, cfg, "alice", events.Airing{}))
+	must(events.Subscribe(ctx, cfg, "alice", events.Airing{}))
 	must(events.ConsoleAction(ctx, cfg, events.ConsoleActionMeta{Action: "skip", Target: "twitch", Principal: "alice"}))
-	must(events.Follow(ctx, cfg, "bob"))
+	must(events.Follow(ctx, cfg, "bob", events.Airing{}))
 	must(events.ConsoleAction(ctx, cfg, events.ConsoleActionMeta{Action: "skip", Target: "twitch", Principal: "bob"}))
 
 	page := eventLogGET(t, "/api/events?event=follow,console_action")
@@ -118,7 +118,7 @@ func TestEventLogHandler_PagesBack(t *testing.T) {
 	ctx := context.Background()
 	cfg := &c.TripbotConfig{Platform: "twitch"}
 	for i := range 5 {
-		if err := events.Follow(ctx, cfg, "u"+strconv.Itoa(i)); err != nil {
+		if err := events.Follow(ctx, cfg, "u"+strconv.Itoa(i), events.Airing{}); err != nil {
 			t.Fatal(err)
 		}
 	}
