@@ -9,6 +9,28 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.26.0] — 2026-12-17
+
+### Chatbot
+
+- Follow and subscribe events record the clip on screen and the playhead when the notice arrived, so the log can say which footage earns follows and subs. ([#1910](https://github.com/adanalife/tripbot/pull/1910))
+
+### Console / API
+
+- Trend chevrons on the insight and song boards compare a window with the same number of days before it, so a 90-day board is set beside the previous 90 days instead of the same window a day earlier. All time still compares with a day ago. ([#1912](https://github.com/adanalife/tripbot/pull/1912))
+
+### CI / Tooling
+
+- Chatbot tests for the abuse gates: a reveal starts the guess cooldown, held reports are counted once and logged without alerting, the no-names switch covers every named board, and an anonymous cheer is never named. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- EventSub tests cover an anonymous cheer reaching its handler and a refused channel.cheer reporting the bits:read scope. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- Tests for the chat ignore list: an add applies without a reload, a re-add replaces reason and expiry, a lift is scoped to its platform, and a failed write leaves the list and the API answer honest. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- Tests for the footage-report revert: a failed delete answers 500, and an empty username never matches the console's own marks. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- Tests pin the cheer thank-you's metric label, the reveal cooldown reaching the live session, and a failed YouTube follow write failing the follower diff. ([#1908](https://github.com/adanalife/tripbot/pull/1908))
+
+### Cleanup
+
+- US spellings in the last identifiers and test strings that had British ones, and the promo-mode comment names the ungraduated reply overlay. ([#1909](https://github.com/adanalife/tripbot/pull/1909))
+
 ## [v6.25.0] — 2026-12-17
 
 ### Chatbot
