@@ -56,6 +56,7 @@ func TestFindCmd_JumpsToClosestHit(t *testing.T) {
 
 	runAsAdmin(t, func() {
 		app.findCmd(context.Background(), newAdminUser(), []string{"snowy", "mountains"})
+		app.finds.Wait()
 	})
 
 	if len(search.Queries) != 1 || search.Queries[0] != "snowy mountains" {
@@ -79,6 +80,7 @@ func TestFindCmd_NoHits(t *testing.T) {
 
 	runAsAdmin(t, func() {
 		app.findCmd(context.Background(), newAdminUser(), []string{"unicorns"})
+		app.finds.Wait()
 	})
 
 	if len(recPlayout.Calls) != 0 {
@@ -98,6 +100,7 @@ func TestFindCmd_DistanceTooFarIsAMiss(t *testing.T) {
 
 	runAsAdmin(t, func() {
 		app.findCmd(context.Background(), newAdminUser(), []string{"something"})
+		app.finds.Wait()
 	})
 
 	if len(recPlayout.Calls) != 0 {
@@ -114,6 +117,7 @@ func TestFindCmd_SearchError(t *testing.T) {
 
 	runAsAdmin(t, func() {
 		app.findCmd(context.Background(), newAdminUser(), []string{"anything"})
+		app.finds.Wait()
 	})
 
 	if len(recPlayout.Calls) != 0 {
@@ -367,7 +371,9 @@ func TestFindCmd_MissSpendsTheChannelBudget(t *testing.T) {
 	ctx := context.Background()
 
 	app.findCmd(ctx, newTestUser("viewer1"), []string{"unicorns"})
+	app.finds.Wait()
 	app.findCmd(ctx, newTestUser("viewer2"), []string{"dragons"})
+	app.finds.Wait()
 
 	if len(search.Queries) != 1 {
 		t.Errorf("searches = %v, want only the first inside the find cooldown", search.Queries)
@@ -396,5 +402,40 @@ func TestFindCmd_EmergencySwitchOff(t *testing.T) {
 	}
 	if got := recChat.Output(); !strings.Contains(got, "switched off") {
 		t.Errorf("got %q, want the switched-off reply", got)
+	}
+}
+
+// blockingSearch holds every search until release is closed.
+type blockingSearch struct{ release chan struct{} }
+
+func (b blockingSearch) Find(_ context.Context, _ string) ([]SearchHit, error) {
+	<-b.release
+	return nil, nil
+}
+
+// The chat loop handles one message at a time, so the command has to hand
+// the search off and return: a held search must not hold the loop.
+func TestFindCmd_ReturnsWhileTheSearchRuns(t *testing.T) {
+	enablePlayback(t)
+	search := blockingSearch{release: make(chan struct{})}
+	app, _, recChat := newFindTestApp(t, search)
+
+	returned := make(chan struct{})
+	go func() {
+		runAsAdmin(t, func() {
+			app.findCmd(context.Background(), newAdminUser(), []string{"a", "tunnel"})
+		})
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("findCmd waited on the search")
+	}
+
+	close(search.release)
+	app.finds.Wait()
+	if got := recChat.Output(); !strings.Contains(got, "Couldn't find") {
+		t.Errorf("expected the search's verdict once it finished, got %q", got)
 	}
 }
