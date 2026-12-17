@@ -9,6 +9,22 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.25.0] — 2026-12-17
+
+### Chatbot
+
+- `!find` no longer holds up the rest of chat while it searches: the search and the jump run beside the chat loop instead of on it. ([#1901](https://github.com/adanalife/tripbot/pull/1901))
+- New `tripbot_chat_wait_seconds` histogram: how long an inbound chat message waited between the gateway receiving it and tripbot starting to handle it. It is the series that shows a chat flood, which arrives as lag rather than errors. ([#1903](https://github.com/adanalife/tripbot/pull/1903))
+
+### Console / API
+
+- A database migration is now recorded: at boot each instance writes a `deploy` event for the `schema` component carrying the migration version, so the console's audit page shows when a schema change arrived beside the deploys. ([#1906](https://github.com/adanalife/tripbot/pull/1906))
+
+### Fixes
+
+- Debug-level logs no longer ship to Grafana Cloud Loki; the onscreens state poll alone sent about 3 million a day. ([#1902](https://github.com/adanalife/tripbot/pull/1902))
+- A `!location` on a clip with no stored state no longer erases the reveal before it, so a guess at a state someone named a moment earlier is still stamped with who gave it away. ([#1905](https://github.com/adanalife/tripbot/pull/1905))
+
 ## [v6.24.0] — 2026-12-14
 
 ### Chatbot

@@ -1,1 +1,0 @@
-New `tripbot_chat_wait_seconds` histogram: how long an inbound chat message waited between the gateway receiving it and tripbot starting to handle it. It is the series that shows a chat flood, which arrives as lag rather than errors.
