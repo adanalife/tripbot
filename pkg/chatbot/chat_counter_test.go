@@ -2,6 +2,7 @@ package chatbot
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,12 +32,20 @@ func TestHandleMessage_TalliesEveryMessage(t *testing.T) {
 	}
 }
 
+// metricReader returns the one reader every metric test in this package
+// collects from. The package-level instruments bind to the first provider
+// installed, so a second install would read nothing.
+var metricReader = sync.OnceValue(func() *metricsdk.ManualReader {
+	reader := metricsdk.NewManualReader()
+	otel.SetMeterProvider(metricsdk.NewMeterProvider(metricsdk.WithReader(reader)))
+	return reader
+})
+
 // A message the gateway stamped with its receive time records how long it
 // waited for its turn; one with no stamp (a polled platform) records nothing,
 // rather than a wait measured from the zero time.
 func TestInboundChat_RecordsTheWaitOfAStampedMessage(t *testing.T) {
-	reader := metricsdk.NewManualReader()
-	otel.SetMeterProvider(metricsdk.NewMeterProvider(metricsdk.WithReader(reader)))
+	reader := metricReader()
 	app, _, _ := gatewayPlatformApp(t)
 	p := &gatewayChatPoller{handle: app.HandleMessage}
 

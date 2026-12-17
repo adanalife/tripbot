@@ -15,6 +15,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/gateway"
 	"github.com/adanalife/tripbot/pkg/users"
 	"github.com/adanalife/tripbot/pkg/video"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // captureSubscriberEvents swaps a recording publisher onto the event bus and
@@ -176,6 +177,42 @@ func TestAnnounceCheer_ThanksByNameWithoutEchoingTheMessage(t *testing.T) {
 	}
 	if strings.Contains(chat.Says[1], "@") || !strings.Contains(chat.Says[1], "1 bit,") {
 		t.Errorf("anonymous thank-you = %q, want no @ and a singular bit", chat.Says[1])
+	}
+}
+
+// announcementCount reads tripbot_announcements_total for one kind.
+func announcementCount(t *testing.T, kind string) int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := metricReader().Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	var n int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "tripbot_announcements_total" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				if k, _ := dp.Attributes.Value("kind"); k.AsString() == kind {
+					n += dp.Value
+				}
+			}
+		}
+	}
+	return n
+}
+
+// A cheer counts as its own kind of shout, so a dashboard can tell a cheer
+// thank-you from a sub's.
+func TestAnnounceCheer_CountsACheerShout(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	before := announcementCount(t, "cheer")
+
+	app.AnnounceCheer("bitsviewer", 100, false)
+
+	if got := announcementCount(t, "cheer") - before; got != 1 {
+		t.Errorf("cheer shouts counted = %d, want 1", got)
 	}
 }
 
