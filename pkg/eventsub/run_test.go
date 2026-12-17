@@ -186,6 +186,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 				`{"user_name":"resubber","tier":"3000","cumulative_months":12,"streak_months":3,"message":{"text":"hi dana"}}`),
 			notificationFrame("channel.raid", `{"from_broadcaster_user_name":"raider","viewers":77}`),
 			notificationFrame("channel.cheer", `{"user_name":"cheerer","bits":100,"is_anonymous":false,"message":"cheer100 hi"}`),
+			notificationFrame("channel.cheer", `{"user_name":"","bits":5,"is_anonymous":true,"message":"cheer5"}`),
 		},
 	}
 	cfg := f.start(t)
@@ -227,6 +228,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 	}
 
 	want := []string{
+		"cheer  5 true",
 		"cheer cheerer 100 false",
 		"follow follower",
 		"gift gifter 5 1000 true",
@@ -391,14 +393,14 @@ func TestRun_ReportsMissingScopes(t *testing.T) {
 		want    []string
 	}{
 		{
-			name: "follow and the subscription family refused",
+			name: "follow, cheer and the subscription family refused",
 			respond: func(ev string) (int, string) {
 				if ev == "channel.raid" {
 					return accepted(ev)
 				}
 				return http.StatusForbidden, `{"error":"Forbidden","status":403}`
 			},
-			want: []string{"channel:read:subscriptions", "moderator:read:followers"},
+			want: []string{"bits:read", "channel:read:subscriptions", "moderator:read:followers"},
 		},
 		{
 			name: "a 401 is a refused token, not a missing scope",
@@ -425,6 +427,7 @@ func TestRun_ReportsMissingScopes(t *testing.T) {
 				OnGift:          func(string, int, string, bool) {},
 				OnResub:         func(string, int, int, string, string) {},
 				OnRaid:          func(string, int) {},
+				OnCheer:         func(string, int, bool) {},
 				OnMissingScopes: func(s []string) { reports <- slices.Clone(s) },
 			}
 			if err := run(t, cfg, h); err == nil {
