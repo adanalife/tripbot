@@ -216,6 +216,27 @@ func TestAnnounceCheer_CountsACheerShout(t *testing.T) {
 	}
 }
 
+// A follow, a sub and a gifted sub are each recorded with the clip on screen
+// and the playhead into it — the pairing that says which footage earns them.
+func TestFollowAndSubscribeEventsCarryAiring(t *testing.T) {
+	app := newTestApp(video.Video{ID: 77})
+	rec := &recordingEvents{}
+	app.Events = rec
+
+	app.AnnounceNewFollower("viewer1")
+	app.AnnounceSubscriber("viewer2", false, "1000")
+	app.AnnounceSubscriber("viewer3", true, "1000")
+
+	if len(rec.Airings) != 3 {
+		t.Fatalf("airings = %d, want 3", len(rec.Airings))
+	}
+	for i, got := range rec.Airings {
+		if got.VideoID != 77 || got.TsSec == nil {
+			t.Errorf("airing %d = %+v, want clip 77 with the playhead stamped", i, got)
+		}
+	}
+}
+
 // --- RecordRaid ---
 
 // An incoming raid records one raid event carrying the raiding channel and
@@ -569,8 +590,12 @@ func TestRecordUnsubscribe_ClosesIntervalSilently(t *testing.T) {
 // announce path can be exercised with the durable log unavailable.
 type failingEvents struct{ noopEvents }
 
-func (failingEvents) Follow(_ context.Context, _ string) error      { return errors.New("db down") }
-func (failingEvents) Subscribe(_ context.Context, _ string) error   { return errors.New("db down") }
+func (failingEvents) Follow(_ context.Context, _ string, _ events.Airing) error {
+	return errors.New("db down")
+}
+func (failingEvents) Subscribe(_ context.Context, _ string, _ events.Airing) error {
+	return errors.New("db down")
+}
 func (failingEvents) Unsubscribe(_ context.Context, _ string) error { return errors.New("db down") }
 
 // A failed event write must not cost the viewer their shout-out or their bonus

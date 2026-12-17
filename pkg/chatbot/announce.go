@@ -12,8 +12,21 @@ import (
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 )
 
+// airing is the clip on screen and the playhead into it, for stamping an
+// event. Current() is the cached notion of what's playing — no I/O, because
+// recording an event must not cost a round-trip to playout. An instance with
+// no video source returns the zero Airing.
+func (a *App) airing() events.Airing {
+	if a.Video == nil {
+		return events.Airing{}
+	}
+	secs := a.Video.CurrentProgress().Seconds()
+	return events.Airing{VideoID: a.Video.Current().ID, TsSec: &secs}
+}
+
 // AnnounceNewFollower says a thank-you to a new follower in chat, logs a
-// follow event (the durable rows behind "followers gained"), and publishes a
+// follow event stamped with the airing clip (the durable rows behind
+// "followers gained"), and publishes a
 // follow event to the console, carrying the follower's public profile when the
 // platform gives one. Wired from pkg/eventsub on channel.follow v2 events.
 // The quiet-follows switch skips only the thank-you.
@@ -22,7 +35,7 @@ func (a *App) AnnounceNewFollower(username string) {
 		a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
 		instrumentation.Announcements.Inc(a.Platform, "follow")
 	}
-	if err := a.Events.Follow(context.Background(), username); err != nil {
+	if err := a.Events.Follow(context.Background(), username, a.airing()); err != nil {
 		slog.ErrorContext(context.Background(), "error creating follow event", "err", err)
 	}
 	ev := eventbus.SubscriberEvent{
@@ -53,7 +66,8 @@ func (a *App) AnnounceNewFollower(username string) {
 
 // AnnounceSubscriber says a thank-you to a new subscriber, gives every
 // currently-logged-in viewer +1 mile, announces the bonus, and logs a
-// subscribe event (opening the viewer's subscribed interval). Wired from
+// subscribe event stamped with the airing clip (opening the viewer's
+// subscribed interval). Wired from
 // pkg/eventsub on channel.subscribe events.
 //
 // Gift recipients (isGift true) only get the subscribe event. Twitch fires
@@ -63,7 +77,7 @@ func (a *App) AnnounceNewFollower(username string) {
 // carries the count, and AnnounceGiftSub celebrates the whole bomb once, both
 // in chat and on the console. tier rides along for the console's badge.
 func (a *App) AnnounceSubscriber(username string, isGift bool, tier string) {
-	if err := a.Events.Subscribe(context.Background(), username); err != nil {
+	if err := a.Events.Subscribe(context.Background(), username, a.airing()); err != nil {
 		slog.ErrorContext(context.Background(), "error creating subscribe event", "err", err)
 	}
 	if isGift {
