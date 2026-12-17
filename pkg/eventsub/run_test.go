@@ -378,7 +378,7 @@ func TestRun_ReturnsNilOnCancel(t *testing.T) {
 			t.Fatalf("Run after cancel returned %v, want nil", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return after its context was cancelled")
+		t.Fatal("Run did not return after its context was canceled")
 	}
 	f.waitRound(t)
 }

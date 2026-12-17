@@ -255,7 +255,7 @@ func TestHandleMiddleShow_StaleTimerKeepsNewerMessage(t *testing.T) {
 			s.MiddleText.IsShowing(), s.MiddleText.Content())
 	}
 	if s.middleExpiry == nil {
-		t.Error("stale timer cancelled the newer message's auto-hide")
+		t.Error("stale timer canceled the newer message's auto-hide")
 	}
 
 	// The current timer still hides.
