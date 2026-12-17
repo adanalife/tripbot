@@ -222,8 +222,9 @@ func (r *rotator) siblingCommands() map[string]bool {
 //     commands at all;
 //   - a read-only platform (TikTok, Instagram) receives commands but the bot
 //     can't post a reply (neither has a chat-send API — the gateway
-//     webcast/poll is observe-only), so a command whose result is a chat line
-//     looks unanswered.
+//     webcast/poll is observe-only). The answer goes to the reply overlay,
+//     which is outside the graduated set, so on a production stream a command
+//     whose result is a chat line looks unanswered.
 //
 // Mirrors the chatbot's command gating (v1Commands + the read-only platforms).
 // Twitch and an inbound-on YouTube run the command-hint pool.
