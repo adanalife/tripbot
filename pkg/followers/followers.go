@@ -3,7 +3,9 @@
 // the last one it stored (follower_snapshots) and writes an `unfollow` event
 // for every account that disappeared. A new follower on Twitch only updates the
 // snapshot, since EventSub's follow notice records the follow; elsewhere
-// (YouTube has no follow notice) the diff writes the `follow` event itself.
+// (YouTube has no follow notice) the diff writes the `follow` event itself and
+// publishes it to the console, which shows it in chat and pushes it to phones.
+// Chat gets no thank-you: the diff runs hours after the follow.
 package followers
 
 import (
@@ -14,6 +16,7 @@ import (
 
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
 	"github.com/adanalife/tripbot/pkg/database"
+	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/gateway"
 	"gorm.io/gorm/clause"
@@ -112,6 +115,11 @@ func Diff(ctx context.Context, cfg *c.TripbotConfig, l Lister) error {
 			if err := events.DiffFollow(ctx, cfg, r.Login, r.UserID, r.FollowedAt); err != nil {
 				return fmt.Errorf("record follow %s: %w", r.UserID, err)
 			}
+			eventbus.EmitSubscriberEvent(ctx, cfg.Environment, eventbus.SubscriberEvent{
+				Platform: cfg.Platform,
+				Kind:     "follow",
+				Username: r.Login,
+			})
 		}
 	}
 
