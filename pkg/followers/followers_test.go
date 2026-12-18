@@ -10,6 +10,7 @@ import (
 
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
 	"github.com/adanalife/tripbot/pkg/database/testdb"
+	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/gateway"
 	"gorm.io/gorm"
 )
@@ -124,6 +125,10 @@ func TestDiffRecordsFollowsOffTwitch(t *testing.T) {
 		append(followers("UC_a", "UC_b"), newcomer),
 	}}
 	tw := &fakeLister{lists: [][]gateway.Follower{followers("1"), followers("1", "2")}}
+	pub := &recordingPublisher{}
+	prev := eventbus.Default
+	eventbus.SetPublisher(pub)
+	t.Cleanup(func() { eventbus.SetPublisher(prev) })
 	for range 3 {
 		if err := Diff(ctx, &c.TripbotConfig{Platform: "youtube"}, yt); err != nil {
 			t.Fatal(err)
@@ -148,6 +153,24 @@ func TestDiffRecordsFollowsOffTwitch(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(got[0].Meta), &meta); err != nil || meta.UserID != "UC_c" || !meta.FollowedAt.Equal(at) {
 		t.Errorf("meta = %s (%v); want user_id UC_c and followed_at %s", got[0].Meta, err, at)
+	}
+
+	// The console hears the same one follow; Twitch's comes from EventSub.
+	if len(pub.payloads) != 1 {
+		t.Fatalf("published %d subscriber events; want 1", len(pub.payloads))
+	}
+	var ev eventbus.SubscriberEvent
+	if err := json.Unmarshal(pub.payloads[0], &ev); err != nil || ev.Kind != "follow" || ev.Username != "carol" || ev.Platform != "youtube" {
+		t.Errorf("published %s (%v); want a youtube follow by carol", pub.payloads[0], err)
+	}
+}
+
+// recordingPublisher keeps every payload published to the subscriber subject.
+type recordingPublisher struct{ payloads [][]byte }
+
+func (r *recordingPublisher) Publish(_ context.Context, subject string, payload []byte) {
+	if strings.HasSuffix(subject, ".chat.subscriber") {
+		r.payloads = append(r.payloads, payload)
 	}
 }
 
