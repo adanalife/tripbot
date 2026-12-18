@@ -9,6 +9,20 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.27.0] — 2026-12-18
+
+### Chatbot
+
+- `!youtube` links the channel by its handle, youtube.com/@adanalife_. ([#1916](https://github.com/adanalife/tripbot/pull/1916))
+
+### Console / API
+
+- New YouTube subscribers reach the console: the follower diff publishes each one as a follow event, so it shows in the chat log and pushes to phones that get follow alerts. ([#1915](https://github.com/adanalife/tripbot/pull/1915))
+
+### Fixes
+
+- The ignore-list endpoint refuses a `duration_s` past a year, rather than letting a huge one wrap into a negative duration. ([#1913](https://github.com/adanalife/tripbot/pull/1913))
+
 ## [v6.26.0] — 2026-12-17
 
 ### Chatbot
