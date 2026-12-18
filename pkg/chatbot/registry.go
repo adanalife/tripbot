@@ -137,7 +137,7 @@ func (a *App) buildRegistry() []Command {
 			Help:    "The YouTube channel link",
 			Aliases: []string{"!yt"},
 			Handler: func(ctx context.Context, _ *users.User, _ []string) {
-				a.Reply(ctx, "Subscribe on YouTube: https://www.youtube.com/channel/UC8Q7uFC1Xyr2ZnTWOk9Aizg")
+				a.Reply(ctx, "Subscribe on YouTube: https://www.youtube.com/@adanalife_")
 			},
 		},
 		{
