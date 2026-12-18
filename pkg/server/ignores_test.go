@@ -78,11 +78,11 @@ func TestIgnoresHandlers_ListAddRemove(t *testing.T) {
 	}
 }
 
-func TestIgnoreAddHandler_RefusesABodyWithNoOneOrANegativeDuration(t *testing.T) {
+func TestIgnoreAddHandler_RefusesABodyWithNoOneOrADurationOutOfRange(t *testing.T) {
 	f := &fakeIgnores{}
 	s := New(testConf)
 	s.SetIgnores(f)
-	for _, body := range []string{`{}`, `{"username":"  "}`, `{"user_id":"1","duration_s":-5}`, `nope`} {
+	for _, body := range []string{`{}`, `{"username":"  "}`, `{"user_id":"1","duration_s":-5}`, `{"user_id":"1","duration_s":31536001}`, `{"user_id":"1","duration_s":9300000000}`, `nope`} {
 		if rec := serveIgnores(s, http.MethodPost, "/api/chat/ignores", body); rec.Code != http.StatusBadRequest {
 			t.Errorf("POST %s = %d, want 400", body, rec.Code)
 		}
