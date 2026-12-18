@@ -17,3 +17,5 @@ permissions:
 jobs:
   super-linter:
     uses: adanalife/infra/.github/workflows/lint-sweep.yml@main
+    secrets:
+      DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
