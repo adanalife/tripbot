@@ -185,6 +185,8 @@ func (s *Server) Start(ctx context.Context) error {
 	r.Handle("/api/footage/dropped", httpmw.Tagged("/api/footage/dropped", footageDroppedHandler)).Methods("GET")
 	// every unruled piece auto-trim proposed to trim or drop, for the review queue.
 	r.Handle("/api/footage/proposals", httpmw.Tagged("/api/footage/proposals", footageProposalsHandler)).Methods("GET")
+	// every ruled piece, newest ruling first, for the console's list of rulings.
+	r.Handle("/api/footage/rulings", httpmw.Tagged("/api/footage/rulings", footageRulingsHandler)).Methods("GET")
 	// the newest reports on moments of clips (!trim, bad_coord, star), for the console's inbox.
 	r.Handle("/api/footage/reports", httpmw.Tagged("/api/footage/reports", footageReportsHandler)).Methods("GET")
 	// take one viewer's chat marks off every clip, from the console's user card.
