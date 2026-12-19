@@ -395,6 +395,28 @@ func footageDroppedHandler(w http.ResponseWriter, r *http.Request) {
 	writeInsights(w, r, cuts)
 }
 
+// rulingsSQL lists every piece a reviewer has ruled on, the newest ruling
+// first. A ruling carries `at` (UTC, ISO 8601, so it sorts as text) from
+// video-pipeline's rule verb; one made before it had none, and those follow in
+// newest-footage order.
+const rulingsSQL = `SELECT c.slug, c.proposal, c.ruling, COALESCE(v.id, 0) AS video_id
+FROM video_cuts c LEFT JOIN videos v ON v.slug = c.slug
+WHERE c.ruling IS NOT NULL
+ORDER BY c.ruling->>'at' DESC NULLS LAST, c.slug DESC`
+
+// footageRulingsHandler serves GET /api/footage/rulings: every ruled piece,
+// each row shaped as /api/footage/dropped's, for the console's list of
+// rulings.
+func footageRulingsHandler(w http.ResponseWriter, r *http.Request) {
+	cuts := []droppedCut{}
+	if err := database.GormDB().WithContext(r.Context()).Raw(rulingsSQL).Scan(&cuts).Error; err != nil {
+		logQueryFailure(r.Context(), "rulings failed", err)
+		http.Error(w, `{"error":"couldn't read rulings"}`, http.StatusInternalServerError)
+		return
+	}
+	writeInsights(w, r, cuts)
+}
+
 // proposedCut is one unruled piece auto-trim proposed to trim or drop, as GET
 // /api/footage/proposals lists them for a reviewer to rule on: its cut row,
 // the proposal untouched (video-pipeline's shape).

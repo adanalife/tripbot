@@ -287,6 +287,7 @@ func footageGET(t *testing.T, path string) *httptest.ResponseRecorder {
 	r.Handle("/api/footage/days/{day}", http.HandlerFunc(footageDayHandler)).Methods("GET")
 	r.Handle("/api/footage/dropped", http.HandlerFunc(footageDroppedHandler)).Methods("GET")
 	r.Handle("/api/footage/proposals", http.HandlerFunc(footageProposalsHandler)).Methods("GET")
+	r.Handle("/api/footage/rulings", http.HandlerFunc(footageRulingsHandler)).Methods("GET")
 	r.Handle("/api/footage/reports", http.HandlerFunc(footageReportsHandler)).Methods("GET")
 	r.Handle("/api/footage/near", http.HandlerFunc(footageNearHandler)).Methods("GET")
 	rec := httptest.NewRecorder()
@@ -448,6 +449,49 @@ func TestFootageDropped(t *testing.T) {
 	}
 	if got[0].VideoID != 9 || got[1].VideoID != 0 || !strings.Contains(string(got[1].Ruling), "drop") {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// Only ruled pieces are listed, the newest ruling first; a ruling with no
+// time follows the timed ones, newest footage first.
+func TestFootageRulings(t *testing.T) {
+	db := testdb.New(t)
+	for _, q := range []string{
+		`INSERT INTO videos (id, slug, corpus) VALUES (9, '20260501120000_000123_s0000', 's2')`,
+		`INSERT INTO video_cuts (slug, proposal, ruling) VALUES
+		 ('20260501120000_000123_s0000', '{"verdict":"drop"}', '{"verdict":"keep","at":"2026-12-17T09:00:00Z"}'),
+		 ('20260501120000_000123_s0180', '{"verdict":"trim"}', NULL),
+		 ('20260502080000_000124_s0000', '{"verdict":"trim"}', '{"verdict":"drop"}'),
+		 ('20260501120000_000123_s0360', '{"verdict":"drop"}', '{"verdict":"drop"}'),
+		 ('20260430120000_000122_s0000', '{"verdict":"drop"}', '{"verdict":"drop","at":"2026-12-18T09:00:00Z"}')`,
+	} {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := footageGET(t, "/api/footage/rulings")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got []droppedCut
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var slugs []string
+	for _, c := range got {
+		slugs = append(slugs, c.Slug)
+	}
+	want := []string{
+		"20260430120000_000122_s0000",
+		"20260501120000_000123_s0000",
+		"20260502080000_000124_s0000",
+		"20260501120000_000123_s0360",
+	}
+	if !reflect.DeepEqual(slugs, want) {
+		t.Fatalf("slugs = %v, want %v", slugs, want)
+	}
+	if got[1].VideoID != 9 || !strings.Contains(string(got[1].Ruling), "keep") {
+		t.Errorf("got %+v", got[1])
 	}
 }
 
