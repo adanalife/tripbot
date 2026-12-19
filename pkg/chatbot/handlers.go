@@ -10,6 +10,7 @@ import (
 
 	mylog "github.com/adanalife/tripbot/pkg/chatbot/log"
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
+	"github.com/adanalife/tripbot/pkg/denylist"
 	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/helpers"
@@ -759,6 +760,13 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 	eventbus.EmitChatMessage(ctx, a.Cfg.Environment, line)
 	if !skipLog {
 		a.recordChat(ctx, line)
+	}
+
+	// A sender whose name or line carries a denylisted term is never logged in
+	// or answered, so the name can't reach a reply, an overlay or a leaderboard.
+	if denylist.Matches(msg.User) || denylist.Matches(msg.Text) {
+		span.SetAttributes(attribute.Bool("chat.denylisted", true))
+		return
 	}
 
 	// resolve the sender, then run any command. The original casing goes
