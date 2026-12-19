@@ -9,6 +9,17 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.28.0] — 2026-12-19
+
+### Console / API
+
+- The console can star and note a user tripbot hasn't seen chat yet, such as a new follower — the mark files a row for them, with no visit counted. ([#1918](https://github.com/adanalife/tripbot/pull/1918))
+- `GET /api/footage/rulings`: every piece a reviewer ruled on, newest ruling first, for the console's list of rulings ([#1920](https://github.com/adanalife/tripbot/pull/1920))
+
+### CI / Tooling
+
+- A failed scheduled lint or security sweep is reported to the alerts channel. ([#1917](https://github.com/adanalife/tripbot/pull/1917))
+
 ## [v6.27.0] — 2026-12-18
 
 ### Chatbot
