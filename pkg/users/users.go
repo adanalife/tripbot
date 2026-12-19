@@ -210,7 +210,8 @@ func (s *Sessions) SetExcludeFromLeaderboard(ctx context.Context, username strin
 // SetStarred flips users.starred for a username, and SetNote replaces
 // users.note. Both write the column directly: save() never writes them, and
 // nothing reads them off a session, so there is no live copy to keep in step.
-// Return gorm.ErrRecordNotFound if the user doesn't exist in the DB.
+// A username with no row yet (a follower who has never chatted) gets one, with
+// no visits counted, so the owner can mark someone before they first speak.
 func (s *Sessions) SetStarred(ctx context.Context, username string, starred bool) error {
 	return s.setColumn(ctx, username, "starred", starred)
 }
@@ -221,6 +222,11 @@ func (s *Sessions) SetNote(ctx context.Context, username, note string) error {
 
 func (s *Sessions) setColumn(ctx context.Context, username, column string, value any) error {
 	user, err := Find(ctx, s.cfg.Platform, username)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Not create(): that counts a visit, and marking someone isn't one.
+		user = User{Username: username, Platform: s.cfg.Platform}
+		err = database.GormDB().WithContext(ctx).Create(&user).Error
+	}
 	if err != nil {
 		return err
 	}
