@@ -659,8 +659,8 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 // --- chat.subscriber --------------------------------------------------------
 
 // SubscriberEvent is the wire format for tripbot.<env>.chat.subscriber — a
-// notable community event (new follow, new sub, gifted subs, or a resub with a
-// message) the console surfaces in its chat panel: a distinctly-styled inline
+// notable community event (new follow, new sub, gifted subs, a resub with a
+// message, or a raid) the console surfaces in its chat panel: a distinctly-styled inline
 // line for every kind, plus a large celebratory banner for the sub kinds. Kind
 // selects the treatment and which of the optional fields carry meaning:
 //
@@ -671,14 +671,15 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 //	sub    → username, tier
 //	gift   → username (the gifter, or "" when is_anonymous), tier, gift_count
 //	resub  → username, tier, months (cumulative), streak, message
+//	raid   → username (the raiding channel)
 //
 // Emitted core (not streamed): these are live-only "don't miss it" moments —
 // there's nothing to replay for a viewer who wasn't watching, and the console
 // deliberately never re-animates a past event on reload.
 type SubscriberEvent struct {
-	// Platform is the streaming platform the event came from ("twitch"); empty
-	// on events emitted before the tag existed. Only Twitch has an EventSub
-	// source today, but the tag keeps the console's per-platform filter honest.
+	// Platform is the streaming platform the event came from; empty on events
+	// emitted before the tag existed. Twitch's kinds all arrive from EventSub;
+	// the other platforms send only follows, found by the follower diff.
 	Platform    string `json:"platform,omitempty"`
 	Kind        string `json:"kind"`     // "follow" | "sub" | "gift" | "resub" | "raid"
 	Username    string `json:"username"` // the actor; "" for an anonymous gifter

@@ -162,7 +162,8 @@ func (s *Server) Start(ctx context.Context) error {
 	r.Handle("/api/insights/viewers", httpmw.Tagged("/api/insights/viewers", viewerSeriesHandler)).Methods("GET")
 	r.Handle("/api/insights/sessions", httpmw.Tagged("/api/insights/sessions", sessionInsightsHandler)).Methods("GET")
 	r.Handle("/api/insights/presence", httpmw.Tagged("/api/insights/presence", presenceInsightsHandler)).Methods("GET")
-	// the bot's ignore list for this instance's platform; the console's ignore action
+	// the bot's ignore list for this instance's platform: read, add and lift,
+	// for the console's ignore action.
 	r.Handle("/api/chat/ignores", httpmw.Tagged("/api/chat/ignores", s.ignoresHandler)).Methods("GET")
 	r.Handle("/api/chat/ignores", httpmw.Tagged("/api/chat/ignores", s.ignoreAddHandler)).Methods("POST")
 	r.Handle("/api/chat/ignores/{user_key}", httpmw.Tagged("/api/chat/ignores/{user_key}", s.ignoreRemoveHandler)).Methods("DELETE")

@@ -32,7 +32,7 @@ func (Entry) TableName() string { return "chat_ignores" }
 func (e Entry) live(now time.Time) bool { return e.ExpiresAt == nil || now.Before(*e.ExpiresAt) }
 
 // Key is the user_key for a viewer: the platform user id when there is one,
-// else the lowercased display name. A name key is weaker — it resets on a
+// else "name:" plus the lowercased display name. A name key is weaker — it resets on a
 // rename — which is why an id is preferred whenever the platform reports one.
 func Key(userID, username string) string {
 	if id := strings.TrimSpace(userID); id != "" {
