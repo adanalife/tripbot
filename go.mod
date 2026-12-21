@@ -9,9 +9,9 @@ require (
 	github.com/bradfitz/latlong v0.0.0-20170410180902-f3db6d0dff40
 	github.com/bwmarrin/discordgo v0.29.0
 	github.com/coder/websocket v1.8.16
-	github.com/getsentry/sentry-go v0.50.0
-	github.com/getsentry/sentry-go/negroni v0.50.0
-	github.com/getsentry/sentry-go/otel v0.50.0
+	github.com/getsentry/sentry-go v0.50.1
+	github.com/getsentry/sentry-go/negroni v0.50.1
+	github.com/getsentry/sentry-go/otel v0.50.1
 	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/mux v1.8.1
