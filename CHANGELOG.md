@@ -9,6 +9,12 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.28.1] — 2026-12-20
+
+### Fixes
+
+- `!location` and the other per-moment answers prefer a coordinate from the recording's own GPS track the way they prefer one read off the frame. ([#1921](https://github.com/adanalife/tripbot/pull/1921))
+
 ## [v6.28.0] — 2026-12-19
 
 ### Console / API
