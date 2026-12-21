@@ -83,7 +83,7 @@ func TestAnnounceNewFollower_EventCarriesProfile(t *testing.T) {
 	created := time.Date(2019, 3, 2, 10, 0, 0, 0, time.UTC)
 	app.Twitch = &recordingTwitch{
 		ProfileOK:     true,
-		ProfileResult: gateway.UserProfile{Followers: 0, CreatedAt: created, BroadcasterType: "affiliate"},
+		ProfileResult: gateway.UserProfile{Followers: 0, CreatedAt: created, BroadcasterType: "affiliate", ProfileImageURL: "https://static-cdn.jtvnw.net/a.png"},
 	}
 	emitted := captureSubscriberEvents(t)
 
@@ -97,8 +97,8 @@ func TestAnnounceNewFollower_EventCarriesProfile(t *testing.T) {
 	if ev.Followers == nil || *ev.Followers != 0 {
 		t.Errorf("Followers = %v, want a present 0", ev.Followers)
 	}
-	if ev.AccountCreatedAt != "2019-03-02T10:00:00Z" || ev.BroadcasterType != "affiliate" {
-		t.Errorf("profile fields = %q / %q", ev.AccountCreatedAt, ev.BroadcasterType)
+	if ev.AccountCreatedAt != "2019-03-02T10:00:00Z" || ev.BroadcasterType != "affiliate" || ev.AvatarURL != "https://static-cdn.jtvnw.net/a.png" {
+		t.Errorf("profile fields = %q / %q / %q", ev.AccountCreatedAt, ev.BroadcasterType, ev.AvatarURL)
 	}
 }
 
