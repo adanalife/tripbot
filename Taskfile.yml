@@ -50,6 +50,11 @@ tasks:
     cmds:
       - "{{.COMPOSE}} run --rm -e GOTOOLCHAIN=auto test go test {{.CLI_ARGS}} -count=1"
 
+  fuzz:
+    desc: 'Fuzz every Fuzz* target for FUZZTIME each (default 1m): task fuzz FUZZTIME=10s'
+    cmds:
+      - FUZZTIME={{.FUZZTIME | default "1m"}} mise exec -- ./scripts/fuzz.sh
+
   onscreens:sample:
     desc: Serve every overlay filled with sample content, no bot or stream needed (PORT=8092); open the printed URL
     vars:
