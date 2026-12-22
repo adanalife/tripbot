@@ -136,6 +136,11 @@ func (a *App) helloCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
+	// the broadcaster's "hey" is aimed at someone in chat, not at the bot
+	if user.Broadcaster {
+		return
+	}
+
 	// check if we said hi too recently
 	if time.Since(lastHelloTime) < 20*time.Second {
 		return
