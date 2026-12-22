@@ -89,7 +89,7 @@ func TestGiftFindUsesTheGiftersLastComment(t *testing.T) {
 	app.HandleMessage(context.Background(), IncomingMessage{User: "Gifter", UserID: "42", Text: "an early comment"})
 	app.HandleMessage(context.Background(), IncomingMessage{User: "Someone", UserID: "7", Text: "not the gifter"})
 	app.HandleMessage(context.Background(), IncomingMessage{User: "Gifter", UserID: "42", Text: " a tunnel at sunset "})
-	app.HandleMessage(context.Background(), IncomingMessage{User: "Gifter", UserID: "42", Text: "!skip"})
+	app.HandleMessage(context.Background(), IncomingMessage{User: "Gifter", UserID: "42", Text: "!nosuchcommand"})
 	app.HandleGatewayGift(context.Background(), topRungGift)
 
 	if len(search.Queries) != 1 || search.Queries[0] != "a tunnel at sunset" {
