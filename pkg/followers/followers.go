@@ -91,7 +91,7 @@ func Diff(ctx context.Context, cfg *c.TripbotConfig, l Lister) error {
 	}
 
 	// Each unfollow is written before its snapshot row goes, so a failure
-	// part-way re-reports at most that one account next run rather than losing it.
+	// partway re-reports at most that one account next run rather than losing it.
 	for _, s := range gone {
 		if err := events.Unfollow(ctx, cfg, s.Login, s.UserID, s.FollowedAt, s.SeenAt); err != nil {
 			return fmt.Errorf("record unfollow %s: %w", s.UserID, err)

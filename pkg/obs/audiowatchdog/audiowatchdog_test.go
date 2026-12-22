@@ -122,7 +122,7 @@ func (f *fakeDeps) deps() Deps {
 // so the evaluation that fires sees that tick and no other; synctest.Wait then
 // blocks until the watchdog has finished processing it and is parked back on
 // the ticker. That makes the whole run deterministic — no exhaustion
-// signalling, no bailout timeout, and no drain window for a late swap to slip
+// signaling, no bailout timeout, and no drain window for a late swap to slip
 // through. Safe to read after the bubble closes: the loop has exited and
 // nothing else holds the fake.
 func run(t *testing.T, script []tick, cfg Config) *fakeDeps {

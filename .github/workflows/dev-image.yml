@@ -13,7 +13,7 @@ on:
 # still building cancels that run, so rapid back-to-back merges don't fan out
 # into N parallel multi-arch builds. A superseded run's images would be
 # immediately stale anyway, since the next merge's HEAD is what stage deploys.
-# (Versioned release.yml is NOT guarded: cancelling could drop a version, and
+# (Versioned release.yml is NOT guarded: canceling could drop a version, and
 # per-version tags don't race.)
 concurrency:
   group: dev-image
