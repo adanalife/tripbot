@@ -2,7 +2,7 @@
 # bot binary. The migrate initContainer and the seed Job run from it, tagged
 # with the tripbot release they ship beside, so a schema change ships without
 # rebuilding the bot and a bot in any language applies the same SQL.
-FROM ghcr.io/adanalife/mirror/ubuntu:24.04
+FROM ghcr.io/adanalife/mirror/ubuntu:26.04
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

@@ -50,6 +50,14 @@ tasks:
     cmds:
       - "{{.COMPOSE}} run --rm -e GOTOOLCHAIN=auto test go test {{.CLI_ARGS}} -count=1"
 
+  onscreens:sample:
+    desc: Serve every overlay filled with sample content, no bot or stream needed (PORT=8092); open the printed URL
+    vars:
+      PORT: '{{.PORT | default "8092"}}'
+    cmds:
+      - 'echo "HUD: http://localhost:{{.PORT}}/onscreens/render/hud?preview"'
+      - ENV=development ONSCREENS_SERVER_BIND_ADDRESS=127.0.0.1:{{.PORT}} mise exec -- go run ./cmd/onscreens-server --sample
+
   test:cover:
     desc: Run tests with coverage + race detector; prints per-function and total coverage
     deps: [test:image]

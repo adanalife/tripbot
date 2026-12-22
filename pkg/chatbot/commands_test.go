@@ -163,6 +163,53 @@ func TestReportCmd_PerUserCooldown(t *testing.T) {
 	}
 }
 
+// The first reportAlertsPerWindow reports in a window each go out as an alert;
+// the rest are held and counted onto the next window's first alert, and every
+// reporter still gets their ack.
+func TestReportCmd_ChannelWideAlertWindow(t *testing.T) {
+	app := newTestApp(video.Video{})
+	rec := &recordingChat{}
+	app.Chat = rec
+	ctx := context.Background()
+
+	reporters := []string{"viewer1", "viewer2", "viewer3", "viewer4", "viewer5"}
+	for _, u := range reporters {
+		app.reportCmd(ctx, newTestUser(u), []string{"frozen"})
+	}
+	if len(rec.Says) != len(reporters) {
+		t.Errorf("acks = %d, want one per reporter", len(rec.Says))
+	}
+	if app.reportAlertsSent != reportAlertsPerWindow {
+		t.Errorf("alerts sent = %d, want %d", app.reportAlertsSent, reportAlertsPerWindow)
+	}
+	if want := len(reporters) - reportAlertsPerWindow; app.reportsHeld != want {
+		t.Errorf("held = %d, want %d past the cap", app.reportsHeld, want)
+	}
+
+	next := app.reportWindowStart.Add(reportAlertWindow)
+	send, held := app.reportAlert(next)
+	if !send || held != 2 {
+		t.Errorf("after the window: send = %v, held = %d, want true, 2", send, held)
+	}
+	for i := 1; i < reportAlertsPerWindow; i++ {
+		if send, _ := app.reportAlert(next.Add(time.Second)); !send {
+			t.Errorf("alert %d of the new window was held", i+1)
+		}
+	}
+	if send, _ := app.reportAlert(next.Add(time.Second)); send {
+		t.Error("a report past the window's cap went out too")
+	}
+}
+
+func TestReportDiscordContent_CountsHeldReports(t *testing.T) {
+	if got := reportDiscordContent("v", "frozen", 0); strings.Contains(got, "more") {
+		t.Errorf("no held reports: got %q", got)
+	}
+	if got := reportDiscordContent("v", "frozen", 4); !strings.Contains(got, "+4 more") {
+		t.Errorf("4 held reports: got %q", got)
+	}
+}
+
 // A report's text is the viewer's, so the Discord post must not let it ping
 // the server: "!report @everyone stream dead" reaches Discord as plain text.
 func TestPostReportToDiscord_SuppressesMentions(t *testing.T) {
@@ -175,7 +222,7 @@ func TestPostReportToDiscord_SuppressesMentions(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	postReportToDiscord(srv.URL, "viewer1", "@everyone stream dead")
+	postReportToDiscord(srv.URL, "viewer1", "@everyone stream dead", 0)
 
 	if !strings.Contains(fmt.Sprint(body["content"]), "@everyone stream dead") {
 		t.Errorf("content = %v, want the report text", body["content"])
@@ -442,6 +489,22 @@ func TestHelloCmd_IgnoresMessageWithParams(t *testing.T) {
 
 	if out() != "" {
 		t.Errorf("expected silence for greeting with params, got %q", out())
+	}
+}
+
+func TestHelloCmd_StaysQuietForTheBroadcaster(t *testing.T) {
+	app := newTestApp(video.Video{})
+	prevHello := lastHelloTime
+	lastHelloTime = time.Time{} // not rate limited
+	t.Cleanup(func() { lastHelloTime = prevHello })
+	out, _ := captureSay(t, app)
+
+	user := newTestUser("adanalife_")
+	user.Broadcaster = true
+	app.helloCmd(context.Background(), user, nil)
+
+	if out() != "" {
+		t.Errorf("expected silence for the broadcaster's greeting, got %q", out())
 	}
 }
 
@@ -797,6 +860,7 @@ func TestSunsetCmd_SaysSunset(t *testing.T) {
 // --- guessCmd ---
 
 func TestGuessCmd_NoParams_PromptsGuess(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	out, says := captureSay(t, app)
@@ -812,6 +876,7 @@ func TestGuessCmd_NoParams_PromptsGuess(t *testing.T) {
 }
 
 func TestGuessCmd_WrongGuess_SaysTryAgain(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	out, says := captureSay(t, app)
@@ -828,6 +893,7 @@ func TestGuessCmd_WrongGuess_SaysTryAgain(t *testing.T) {
 }
 
 func TestGuessCmd_CorrectGuess_DrivesOverlayAndPlayback(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	recOverlay := &recordingOnscreens{}
@@ -874,6 +940,7 @@ func TestGuessCmd_CorrectGuess_DrivesOverlayAndPlayback(t *testing.T) {
 }
 
 func TestGuessCmd_CorrectGuess_FullStateName(t *testing.T) {
+	settleWarpClock(t)
 	// guessCmd converts 2-letter codes to long-form before comparing; pass
 	// the long form directly to confirm the equality branch works without
 	// the abbrev lookup.
@@ -898,6 +965,7 @@ func TestGuessCmd_CorrectGuess_FullStateName(t *testing.T) {
 }
 
 func TestGuessCmd_CorrectGuess_TwoLetterCode(t *testing.T) {
+	settleWarpClock(t)
 	// Two-letter codes get expanded via helpers.StateAbbrevToState.
 	vid := newTestVideo("California", 36.7, -119.4, time.Now())
 	app := newTestApp(vid)
@@ -923,6 +991,7 @@ func TestGuessCmd_CorrectGuess_TwoLetterCode(t *testing.T) {
 // actual state — the raw material for guess accuracy — stamped with the clip
 // being guessed at. A wrong guess warps nothing, so no timewarp row.
 func TestGuessCmd_MissRecordsGuessSubmitted(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	vid.ID = 77
 	app := newTestApp(vid)
@@ -951,9 +1020,11 @@ func TestGuessCmd_MissRecordsGuessSubmitted(t *testing.T) {
 
 // A guess made after someone named the location of the same clip carries who
 // gave it away and which command did — the guesser's own !location or
-// another viewer's !state alike. Once the clip changes, the old reveal names
-// nothing and the next guess carries none.
+// another viewer's !state alike. The reveal follows the state onto the next
+// clip, and stops counting once the van is somewhere else or revealWindow has
+// passed.
 func TestGuessCmd_StampsWhoRevealedTheAnswer(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	vid.ID = 77
 	app := newTestApp(vid)
@@ -975,18 +1046,34 @@ func TestGuessCmd_StampsWhoRevealedTheAnswer(t *testing.T) {
 		t.Errorf("reveal = %+v, want bob's own !location", r)
 	}
 
+	sameState := newTestVideo("Colorado", 39.6, -105.1, time.Now())
+	sameState.ID = 78
+	app.Video = &recordingVideo{Vid: sameState}
+	app.guessCmd(context.Background(), newTestUser("bob"), []string{"WY"})
+	if r := rec.Guesses[2].Reveal; r == nil || r.By != "bob" {
+		t.Errorf("reveal = %+v, want bob's !location carried onto the next Colorado clip", r)
+	}
+
+	app.lastReveal.at = time.Now().Add(-revealWindow - time.Second)
+	app.guessCmd(context.Background(), newTestUser("bob"), []string{"WY"})
+	if r := rec.Guesses[3].Reveal; r != nil {
+		t.Errorf("reveal = %+v, want none past revealWindow", r)
+	}
+
+	app.lastReveal.at = time.Now()
 	next := newTestVideo("Utah", 39.3, -111.1, time.Now())
-	next.ID = 78
+	next.ID = 79
 	app.Video = &recordingVideo{Vid: next}
 	app.guessCmd(context.Background(), newTestUser("bob"), []string{"WY"})
-	if r := rec.Guesses[2].Reveal; r != nil {
-		t.Errorf("reveal = %+v, want none once the clip changed", r)
+	if r := rec.Guesses[4].Reveal; r != nil {
+		t.Errorf("reveal = %+v, want none once the van is in another state", r)
 	}
 }
 
 // "!state California" then "!guess ca": a jump to a named state gives the
 // answer away for the clip it lands on, to the jumper and to everyone in chat.
 func TestGuessCmd_StampsAJumpToANamedState(t *testing.T) {
+	settleWarpClock(t)
 	enablePlayback(t)
 	landed := newTestVideo("California", 36.7, -119.4, time.Now())
 	landed.ID = 91
@@ -1000,6 +1087,8 @@ func TestGuessCmd_StampsAJumpToANamedState(t *testing.T) {
 	runAsAdmin(t, func() {
 		app.stateCmd(context.Background(), newAdminUser(), []string{"california"})
 	})
+	// bob guesses once the jump has cleared the warp timer
+	setLastTimewarpTime(time.Now().Add(-30 * time.Second))
 	app.guessCmd(context.Background(), newTestUser("bob"), []string{"CA"})
 
 	if len(rec.Guesses) != 1 {
@@ -1014,6 +1103,7 @@ func TestGuessCmd_StampsAJumpToANamedState(t *testing.T) {
 // clip it was about, and the timewarp it triggers, from that clip onto
 // wherever the warp lands.
 func TestGuessCmd_CorrectGuess_RecordsGuessAndTimewarp(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	vid.ID = 77
 	app := newTestApp(vid)
@@ -1052,6 +1142,7 @@ func TestGuessCmd_CorrectGuess_RecordsGuessAndTimewarp(t *testing.T) {
 // recorded — an unanswerable row would only skew accuracy computed from the
 // log. The chat reply already tells the viewer nothing was at stake.
 func TestGuessCmd_StatelessVideo_RecordsNoGuess(t *testing.T) {
+	settleWarpClock(t)
 	app := newTestApp(newTestVideo("", 39.5, -105.0, time.Now()))
 	rec := &recordingEvents{}
 	app.Events = rec

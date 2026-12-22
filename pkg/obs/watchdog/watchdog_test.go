@@ -129,7 +129,7 @@ func (f *fixture) deps() WatchdogDeps {
 // many restarts fired. Each step is staged before the clock advances, so the
 // tick that fires sees that step and no other; synctest.Wait then blocks until
 // the watchdog has finished processing it and is parked back on the ticker.
-// That makes the whole run deterministic — no exhaustion signalling, no bailout
+// That makes the whole run deterministic — no exhaustion signaling, no bailout
 // timeout, and no drain window for a late restart to slip through.
 func run(t *testing.T, script []step, threshold int, cooldown time.Duration) int {
 	t.Helper()

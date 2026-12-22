@@ -188,3 +188,18 @@ func connStr() string {
 	}
 	return u.String()
 }
+
+// SchemaVersion reads the migration the database is on from the single row
+// golang-migrate keeps in schema_migrations: the current version, and a dirty
+// flag set when a migration failed partway.
+func SchemaVersion(ctx context.Context) (version int64, dirty bool, err error) {
+	row := GormDB().WithContext(ctx).
+		Raw("SELECT version, dirty FROM schema_migrations LIMIT 1").Row()
+	if err := row.Err(); err != nil {
+		return 0, false, err
+	}
+	if err := row.Scan(&version, &dirty); err != nil {
+		return 0, false, err
+	}
+	return version, dirty, nil
+}

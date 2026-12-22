@@ -74,17 +74,15 @@ func insightsSince(now time.Time, days int) time.Time {
 // openBefore is the upper bound of a window that runs to the present.
 var openBefore = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// prevBoardShift is how far back a ranked list's previous board ends: each
-// row's trend chevron compares its place with its place a day earlier.
-const prevBoardShift = 24 * time.Hour
-
-// prevWindow is the window [since, now) shifted back prevBoardShift: the same
-// length ending a day earlier, or everything up to a day ago for all time.
+// prevWindow is the window a ranked list's trend chevrons compare [since, now)
+// against: the window of the same length that ends where this one starts, so
+// a 90-day board is set beside the 90 days before it. All time has no earlier
+// window, so it is compared with all time as it stood a day ago.
 func prevWindow(since, now time.Time) (time.Time, time.Time) {
 	if since.Equal(time.Unix(0, 0)) {
-		return since, now.Add(-prevBoardShift)
+		return since, now.Add(-24 * time.Hour)
 	}
-	return since.Add(-prevBoardShift), now.Add(-prevBoardShift)
+	return since.Add(-now.Sub(since)), since
 }
 
 // stampPrevRanks stamps each row with its 1-based place in prev, or 0 when prev
@@ -224,8 +222,8 @@ type commandUsage struct {
 	Users    int64  `json:"users"`
 	Refusals int64  `json:"refusals"`
 	// PrevRank is the command's place on the same board over the window
-	// ending a day earlier, 0 when it wasn't on it; absent when that board
-	// couldn't be read.
+	// before this one (prevWindow), 0 when it wasn't on it; absent when that
+	// board couldn't be read.
 	PrevRank *int `json:"prev_rank,omitempty"`
 }
 
@@ -377,7 +375,7 @@ type stateGuesses struct {
 	Correct int64  `json:"correct"`
 	// PrevRank is the state's place on the same board earlier, 0 when it
 	// wasn't on it: for ?month=current the month counted through the end of
-	// yesterday, otherwise the same-length window ending a day earlier. Absent
+	// yesterday, otherwise the window before this one (prevWindow). Absent
 	// when there is nothing to compare (the first of the month) or that board
 	// couldn't be read, so a caller can tell "nothing to compare" from "new" (0).
 	PrevRank *int `json:"prev_rank,omitempty"`
@@ -392,8 +390,8 @@ type guessInsightsResponse struct {
 	Total   int64  `json:"total"`
 	Correct int64  `json:"correct"`
 	// Revealed counts the correct guesses made after a chat command named the
-	// answer on the same clip; Piggybacked is the share of those where someone
-	// other than the guesser ran it.
+	// answer on the same clip; Piggybacked is how many of those someone other
+	// than the guesser revealed.
 	Revealed    int64          `json:"revealed"`
 	Piggybacked int64          `json:"piggybacked"`
 	Players     int64          `json:"players"`
@@ -854,9 +852,9 @@ type regionInsight struct {
 	// times longer collects more joins without performing any better. Null
 	// when no play in the window closed, leaving no airtime to divide by.
 	NetPerHour *float64 `json:"net_per_hour"`
-	// PrevRank is the state's place on the same board over the window ending
-	// a day earlier, 0 when it wasn't on it; absent when that board couldn't
-	// be read.
+	// PrevRank is the state's place on the same board over the window before
+	// this one (prevWindow), 0 when it wasn't on it; absent when that board
+	// couldn't be read.
 	PrevRank *int `json:"prev_rank,omitempty"`
 }
 

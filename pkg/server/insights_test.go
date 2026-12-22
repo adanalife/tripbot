@@ -100,15 +100,15 @@ func TestInsightsSince(t *testing.T) {
 	}
 }
 
-// The previous board is the same window a day earlier; all time keeps the
-// epoch and stops a day short.
+// The previous board is the window of the same length ending where this one
+// starts; all time keeps the epoch and stops a day short.
 func TestPrevWindow(t *testing.T) {
 	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	since, before := prevWindow(insightsSince(now, 7), now)
-	if want := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC); !since.Equal(want) {
+	if want := time.Date(2026, 2, 24, 12, 0, 0, 0, time.UTC); !since.Equal(want) {
 		t.Errorf("7d since = %v, want %v", since, want)
 	}
-	if want := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC); !before.Equal(want) {
+	if want := time.Date(2026, 3, 3, 12, 0, 0, 0, time.UTC); !before.Equal(want) {
 		t.Errorf("7d before = %v, want %v", before, want)
 	}
 	since, before = prevWindow(insightsSince(now, insightsAllTime), now)
@@ -240,7 +240,8 @@ func TestCommandInsightsHandler_Aggregates(t *testing.T) {
 	seedUser(t, db, "cmd_bob", false)
 	seedUser(t, db, "cmd_bot", true)
 	in := time.Now().Add(-1 * time.Hour)
-	out := time.Now().Add(-10 * 24 * time.Hour)
+	// Before the 7 days the board compares against, as well as its own.
+	out := time.Now().Add(-15 * 24 * time.Hour)
 
 	// !guess: three non-bot runs by two users; the bot's run and the stale run
 	// must not count.
@@ -320,8 +321,8 @@ func TestCommandInsightsHandler_Aggregates(t *testing.T) {
 	}
 }
 
-// Each command list ranks a day earlier over the same-length window: !b
-// overtakes !a today, !c first appears today, and the unknown !x held first.
+// Each command list ranks against the 7 days before its own: !b overtakes !a
+// this week, !c first appears this week, and the unknown !x held first.
 func TestGatherCommandInsights_PrevRank(t *testing.T) {
 	db := testdb.New(t)
 	seedUser(t, db, "cmd_alice", false)
@@ -332,17 +333,22 @@ func TestGatherCommandInsights_PrevRank(t *testing.T) {
 			seedEvent(t, db, "cmd_alice", "command_run", `{"command":"`+cmd+`"}`, at.Add(time.Duration(i)*time.Second))
 		}
 	}
-	run("!a", 3, yesterday)
-	run("!b", 1, yesterday)
+	lastWeek := now.Add(-8 * 24 * time.Hour)
+	for _, at := range []time.Time{lastWeek, yesterday} {
+		run("!a", 3, at)
+		run("!b", 1, at)
+	}
 	run("!b", 5, today)
 	run("!c", 1, today)
 	// Outside the earlier 7-day window as well as the current one.
-	run("!c", 9, now.Add(-9*24*time.Hour))
+	run("!c", 9, now.Add(-15*24*time.Hour))
 	unknown := func(tok string, at time.Time) {
 		seedEvent(t, db, "cmd_alice", "command_refused", `{"command":"`+tok+`","reason":"unknown"}`, at)
 	}
-	unknown("!x", yesterday)
-	unknown("!x", yesterday.Add(time.Second))
+	for _, at := range []time.Time{lastWeek, yesterday} {
+		unknown("!x", at)
+		unknown("!x", at.Add(time.Second))
+	}
 	unknown("!y", today)
 
 	got, err := gatherCommandInsights(context.Background(), 7, now)
@@ -520,11 +526,13 @@ func TestGuessInsightsHandler_DaysWindowPrevRank(t *testing.T) {
 				`{"guessed":"`+state+`","actual":"`+state+`","correct":true}`, at.Add(time.Duration(i)*time.Second))
 		}
 	}
-	right("utah", 2, now.Add(-48*time.Hour))
-	right("ohio", 1, now.Add(-48*time.Hour))
+	for _, at := range []time.Time{now.Add(-8 * 24 * time.Hour), now.Add(-48 * time.Hour)} {
+		right("utah", 2, at)
+		right("ohio", 1, at)
+	}
 	right("florida", 3, now.Add(-time.Hour))
 	right("idaho", 1, now.Add(-time.Hour))
-	right("nevada", 5, now.Add(-9*24*time.Hour))
+	right("nevada", 5, now.Add(-15*24*time.Hour))
 
 	got := guessStatePrevRanks(t, "/api/insights/guesses?days=7")
 	want := []string{"florida:0", "utah:1", "idaho:0", "ohio:2"}
@@ -1013,9 +1021,9 @@ func TestRegionInsightsHandler_Aggregates(t *testing.T) {
 	}
 }
 
-// The regions board ranks a day earlier over the same 30-day window. With no
-// closed airtime every net_per_hour is null, so the order falls to viewers:
-// Nevada's busy hour today lifts it past Utah, and Oregon is new today.
+// The regions board ranks against the 30 days before its own. With no closed
+// airtime every net_per_hour is null, so the order falls to viewers: Nevada's
+// busy hour today lifts it past Utah, and Oregon is new this window.
 func TestGatherRegionInsights_PrevRank(t *testing.T) {
 	db := testdb.New(t)
 	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
@@ -1027,8 +1035,10 @@ func TestGatherRegionInsights_PrevRank(t *testing.T) {
 	five, ten, twenty, fifty := 5, 10, 20, 50
 	for i := range regionMinSamples {
 		at := time.Duration(i) * time.Minute
-		seedSampleFull(t, db, utah, 1, &twenty, &live, yesterday.Add(at))
-		seedSampleFull(t, db, nevada, 1, &ten, &live, yesterday.Add(at))
+		for _, day := range []time.Time{now.Add(-40 * 24 * time.Hour), yesterday} {
+			seedSampleFull(t, db, utah, 1, &twenty, &live, day.Add(at))
+			seedSampleFull(t, db, nevada, 1, &ten, &live, day.Add(at))
+		}
 		seedSampleFull(t, db, nevada, 1, &fifty, &live, today.Add(at))
 		seedSampleFull(t, db, oregon, 1, &five, &live, today.Add(at))
 	}
@@ -1326,7 +1336,7 @@ func seriesDays() [3]time.Time {
 }
 
 // checkDaySeries asserts a 7-day window's day series: a row per calendar day
-// from the window's first through today, with want's counts on the seeded days
+// from the window's first through today, with the wanted counts on the seeded days
 // and zero everywhere else.
 func checkDaySeries(t *testing.T, series []guessBucket, want map[string]guessBucket) {
 	t.Helper()
