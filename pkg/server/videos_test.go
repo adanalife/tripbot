@@ -287,6 +287,7 @@ func footageGET(t *testing.T, path string) *httptest.ResponseRecorder {
 	r.Handle("/api/footage/days/{day}", http.HandlerFunc(footageDayHandler)).Methods("GET")
 	r.Handle("/api/footage/dropped", http.HandlerFunc(footageDroppedHandler)).Methods("GET")
 	r.Handle("/api/footage/proposals", http.HandlerFunc(footageProposalsHandler)).Methods("GET")
+	r.Handle("/api/footage/rulings", http.HandlerFunc(footageRulingsHandler)).Methods("GET")
 	r.Handle("/api/footage/reports", http.HandlerFunc(footageReportsHandler)).Methods("GET")
 	r.Handle("/api/footage/near", http.HandlerFunc(footageNearHandler)).Methods("GET")
 	rec := httptest.NewRecorder()
@@ -451,10 +452,53 @@ func TestFootageDropped(t *testing.T) {
 	}
 }
 
+// Only ruled pieces are listed, the newest ruling first; a ruling with no
+// time follows the timed ones, newest footage first.
+func TestFootageRulings(t *testing.T) {
+	db := testdb.New(t)
+	for _, q := range []string{
+		`INSERT INTO videos (id, slug, corpus) VALUES (9, '20260501120000_000123_s0000', 's2')`,
+		`INSERT INTO video_cuts (slug, proposal, ruling) VALUES
+		 ('20260501120000_000123_s0000', '{"verdict":"drop"}', '{"verdict":"keep","at":"2026-12-17T09:00:00Z"}'),
+		 ('20260501120000_000123_s0180', '{"verdict":"trim"}', NULL),
+		 ('20260502080000_000124_s0000', '{"verdict":"trim"}', '{"verdict":"drop"}'),
+		 ('20260501120000_000123_s0360', '{"verdict":"drop"}', '{"verdict":"drop"}'),
+		 ('20260430120000_000122_s0000', '{"verdict":"drop"}', '{"verdict":"drop","at":"2026-12-18T09:00:00Z"}')`,
+	} {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := footageGET(t, "/api/footage/rulings")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got []droppedCut
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var slugs []string
+	for _, c := range got {
+		slugs = append(slugs, c.Slug)
+	}
+	want := []string{
+		"20260430120000_000122_s0000",
+		"20260501120000_000123_s0000",
+		"20260502080000_000124_s0000",
+		"20260501120000_000123_s0360",
+	}
+	if !reflect.DeepEqual(slugs, want) {
+		t.Fatalf("slugs = %v, want %v", slugs, want)
+	}
+	if got[1].VideoID != 9 || !strings.Contains(string(got[1].Ruling), "keep") {
+		t.Errorf("got %+v", got[1])
+	}
+}
+
 // Every kind is listed, newest report first, each at its moment in the clip
 // as it airs (shifted by a trimmed clip's offset) and in the uncut piece, or
 // with no moment at all for a report on the whole clip; ?kind= narrows to one
-// kind and refuses one that isn't.
+// kind and refuses one that isn't; ?who= narrows to one reporter.
 func TestFootageReports(t *testing.T) {
 	db := testdb.New(t)
 	for _, q := range []string{
@@ -497,7 +541,58 @@ func TestFootageReports(t *testing.T) {
 	if len(got) != 2 || got[0].Kind != "trim" || got[1].Kind != "trim" {
 		t.Errorf("kind=trim got %+v, want the two trims", got)
 	}
+	rec = footageGET(t, "/api/footage/reports?kind=trim&who=ada")
+	got = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].By != "ada" || got[0].Kind != "trim" {
+		t.Errorf("kind=trim&who=ada got %+v, want ada's one trim", got)
+	}
 	if rec := footageGET(t, "/api/footage/reports?kind=dull"); rec.Code != http.StatusBadRequest {
 		t.Errorf("kind=dull status = %d, want 400", rec.Code)
+	}
+}
+
+// Reverting takes one viewer's chat marks on one platform off every clip and
+// counts them; the same name on another platform and the console's own marks
+// stay. A body without both fields is refused.
+func TestRevertReports(t *testing.T) {
+	db := testdb.New(t)
+	for _, q := range []string{
+		`INSERT INTO videos (id, slug, corpus) VALUES (5, '2018_0514_224801_012', 's1'), (6, '2018_0514_224801_013', 's1')`,
+		`INSERT INTO video_moments (video_id, kind, source_ts_sec, note, username, platform) VALUES
+		 (5, 'trim', 1, '', 'ada', 'twitch'),
+		 (6, 'star', 2, '', 'ada', 'twitch'),
+		 (6, 'trim', 3, '', 'ada', 'youtube'),
+		 (6, 'star', 4, '', '', '')`,
+	} {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	post := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		revertReportsHandler(rec, httptest.NewRequest(http.MethodPost, "/api/footage/reports/revert", strings.NewReader(body)))
+		return rec
+	}
+	rec := post(`{"username":" Ada ","platform":"twitch"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"removed":2`) {
+		t.Fatalf("revert = %d %s, want 200 removed 2", rec.Code, rec.Body.String())
+	}
+	var left []struct {
+		Username string
+		Platform string
+	}
+	if err := db.Raw(`SELECT username, platform FROM video_moments ORDER BY source_ts_sec`).Scan(&left).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 2 || left[0].Platform != "youtube" || left[1].Username != "" {
+		t.Errorf("left %+v, want ada's youtube mark and the console's", left)
+	}
+	for _, body := range []string{`{"username":"ada"}`, `{"platform":"twitch"}`, `{"username":" ","platform":"twitch"}`, `nope`} {
+		if rec := post(body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", body, rec.Code)
+		}
 	}
 }

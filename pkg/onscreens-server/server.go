@@ -143,9 +143,9 @@ func (s *Server) Start(ctx context.Context) error {
 	// version endpoint — returns build metadata as JSON
 	r.Handle("/version", httpmw.Tagged("/version", s.versionHandler)).Methods("GET", "HEAD")
 
-	// onscreen endpoints — commands (middle / leaderboard / timewarp / gps / minimap)
-	// arrive over NATS now (see nats.go); only the browser-source feeds
-	// remain on HTTP: state JSON, per-onscreen HTML pages, and image assets.
+	// onscreen endpoints — every overlay command arrives over NATS (see
+	// nats.go); HTTP serves only the browser-source feeds: state JSON,
+	// per-onscreen HTML pages, and image assets.
 	osc := r.PathPrefix("/onscreens").Methods("GET").Subrouter()
 	osc.Handle("/state.json", httpmw.Tagged("/onscreens/state.json", s.onscreensStateHandler))
 	osc.Handle("/render/{name}", httpmw.Tagged("/onscreens/render/{name}", s.onscreensRenderHandler))

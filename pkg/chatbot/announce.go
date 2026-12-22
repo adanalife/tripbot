@@ -12,26 +12,63 @@ import (
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 )
 
+// airing is the clip on screen and the playhead into it, for stamping an
+// event. Current() is the cached notion of what's playing — no I/O, because
+// recording an event must not cost a round-trip to playout. An instance with
+// no video source returns the zero Airing.
+func (a *App) airing() events.Airing {
+	if a.Video == nil {
+		return events.Airing{}
+	}
+	secs := a.Video.CurrentProgress().Seconds()
+	return events.Airing{VideoID: a.Video.Current().ID, TsSec: &secs}
+}
+
 // AnnounceNewFollower says a thank-you to a new follower in chat, logs a
-// follow event (the durable rows behind "followers gained"), and publishes a
-// follow event to the console. Wired from pkg/eventsub on channel.follow v2
-// events.
+// follow event stamped with the airing clip (the durable rows behind
+// "followers gained"), and publishes a
+// follow event to the console, carrying the follower's public profile when the
+// platform gives one. Wired from pkg/eventsub on channel.follow v2 events.
+// The quiet-follows switch skips only the thank-you.
 func (a *App) AnnounceNewFollower(username string) {
-	a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
-	instrumentation.Announcements.Inc(a.Platform, "follow")
-	if err := a.Events.Follow(context.Background(), username); err != nil {
+	if !a.emergency(context.Background(), quietFollowsFlagKey) {
+		a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
+		instrumentation.Announcements.Inc(a.Platform, "follow")
+	}
+	if err := a.Events.Follow(context.Background(), username, a.airing()); err != nil {
 		slog.ErrorContext(context.Background(), "error creating follow event", "err", err)
 	}
-	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, eventbus.SubscriberEvent{
+	ev := eventbus.SubscriberEvent{
 		Platform: a.Platform,
 		Kind:     "follow",
 		Username: username,
-	})
+	}
+	// The profile is read last, so a slow lookup delays only the console's
+	// copy. shortcut: looks up the lowercased display name, which is the login
+	// for all but localized names; pass the event's login through if those
+	// followers matter.
+	login := strings.ToLower(username)
+	if p, ok := a.Twitch.Profile(login); ok {
+		ev.Followers = &p.Followers
+		ev.BroadcasterType = p.BroadcasterType
+		ev.AvatarURL = p.ProfileImageURL
+		if !p.CreatedAt.IsZero() {
+			ev.AccountCreatedAt = p.CreatedAt.UTC().Format(time.RFC3339)
+		}
+	}
+	// What the follower has already done here: a viewer the bot has never
+	// seen has no row, and sends neither field.
+	if u, err := a.Sessions.Find(context.Background(), login); err == nil {
+		ev.Miles = a.Sessions.CurrentMiles(context.Background(), u)
+	}
+	ev.Guesses, ev.GuessesCorrect = a.Events.GuessRecord(context.Background(), a.Platform, login)
+	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, ev)
 }
 
 // AnnounceSubscriber says a thank-you to a new subscriber, gives every
 // currently-logged-in viewer +1 mile, announces the bonus, and logs a
-// subscribe event (opening the viewer's subscribed interval). Wired from
+// subscribe event stamped with the airing clip (opening the viewer's
+// subscribed interval). Wired from
 // pkg/eventsub on channel.subscribe events.
 //
 // Gift recipients (isGift true) only get the subscribe event. Twitch fires
@@ -41,7 +78,7 @@ func (a *App) AnnounceNewFollower(username string) {
 // carries the count, and AnnounceGiftSub celebrates the whole bomb once, both
 // in chat and on the console. tier rides along for the console's badge.
 func (a *App) AnnounceSubscriber(username string, isGift bool, tier string) {
-	if err := a.Events.Subscribe(context.Background(), username); err != nil {
+	if err := a.Events.Subscribe(context.Background(), username, a.airing()); err != nil {
 		slog.ErrorContext(context.Background(), "error creating subscribe event", "err", err)
 	}
 	if isGift {
@@ -106,6 +143,23 @@ func (a *App) AnnounceGiftSub(gifter string, count int, tier string, isAnonymous
 		GiftCount:   count,
 		IsAnonymous: isAnonymous,
 	})
+}
+
+// AnnounceCheer thanks a viewer for cheering bits. The cheer's message is not
+// repeated: the bot never echoes viewer text. Wired from pkg/eventsub on
+// channel.cheer events; username is empty (and isAnonymous true) for an
+// anonymous cheer.
+func (a *App) AnnounceCheer(username string, bits int, isAnonymous bool) {
+	who := "anonymous cheerer"
+	if !isAnonymous && username != "" {
+		who = "@" + username
+	}
+	amount := fmt.Sprintf("%d bits", bits)
+	if bits == 1 {
+		amount = "1 bit"
+	}
+	a.Chat.Say(fmt.Sprintf("Thank you for the %s, %s! bleedPurple", amount, who))
+	instrumentation.Announcements.Inc(a.Platform, "cheer")
 }
 
 // AnnounceResub thanks a returning subscriber who shared their resub in chat

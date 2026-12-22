@@ -265,7 +265,7 @@ func simplify(pts [][2]float64, epsilon float64) [][2]float64 {
 
 // perpMeters is the distance in meters from p to the segment a–b. Degrees are
 // scaled to meters about a's latitude and treated as flat — over the
-// kilometre-scale spans this is asked about, the error from ignoring curvature
+// kilometer-scale spans this is asked about, the error from ignoring curvature
 // is far below the epsilon it's compared against.
 func perpMeters(p, a, b [2]float64) float64 {
 	const metersPerDegreeLat = 110540

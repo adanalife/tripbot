@@ -557,3 +557,18 @@ func TestHasCommandAvailable_PersistsAcrossCopies(t *testing.T) {
 		t.Fatal("second command within 24h was granted")
 	}
 }
+
+// The command path runs on a copy of the session entry, so a !location reveal
+// has to reach the live entry for the viewer's next !guess to see it.
+func TestSetLastLocationTime_PersistsAcrossCopies(t *testing.T) {
+	s := New(testConf, noopChatterSource{})
+	s.loggedIn["peeker"] = &User{Username: "peeker", lastLocation: time.Now().AddDate(0, 0, -1)}
+	ctx := context.Background()
+
+	first, _ := s.get("peeker")
+	s.SetLastLocationTime(&first)
+	second, _ := s.get("peeker")
+	if second.HasGuessCommandAvailable(ctx, time.Time{}) {
+		t.Fatal("!guess allowed straight after a !location reveal")
+	}
+}

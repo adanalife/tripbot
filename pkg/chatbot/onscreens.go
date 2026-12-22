@@ -18,6 +18,17 @@ type Onscreens interface {
 	ShowWeather(ctx context.Context) error
 }
 
+// showNamedBoard puts a leaderboard of viewer names on the overlay unless the
+// no-names switch is on; the command's chat reply lists the board either way.
+// The guessr board commands skip it: their rows are wordlist aliases, not
+// chosen names. The rotation goes through it whole, guessr picks included.
+func (a *App) showNamedBoard(ctx context.Context, title string, rows [][]string) {
+	if a.emergency(ctx, noNamesFlagKey) {
+		return
+	}
+	a.Onscreens.ShowLeaderboard(ctx, title, rows)
+}
+
 // realOnscreens delegates to a constructed *onscreensClient.Client. The
 // concrete Client instance is owned by the App (wired up in New()),
 // not read off a package-level global in pkg/onscreens-client.

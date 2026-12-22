@@ -20,11 +20,11 @@ type commandSummary struct {
 	description string
 }
 
-// catalogue is the source of truth for both ApplicationCommand
+// catalog is the source of truth for both ApplicationCommand
 // registration and the /commands ephemeral reply. /commands itself is
-// intentionally omitted from the catalogue — listing it inside its own
+// intentionally omitted from the catalog — listing it inside its own
 // reply is just noise.
-var catalogue = []commandSummary{
+var catalog = []commandSummary{
 	{name: "leaderboard", description: "Top miles this month"},
 	{name: "totalleaderboard", description: "Top miles of all time"},
 	{name: "guessleaderboard", description: "Top correct guesses this month"},
@@ -35,8 +35,8 @@ var catalogue = []commandSummary{
 // register against the guild. Re-registration is idempotent — Discord
 // overwrites by name on each ApplicationCommandBulkOverwrite call.
 func commandDefinitions() []*discordgo.ApplicationCommand {
-	defs := make([]*discordgo.ApplicationCommand, 0, len(catalogue)+1)
-	for _, c := range catalogue {
+	defs := make([]*discordgo.ApplicationCommand, 0, len(catalog)+1)
+	for _, c := range catalog {
 		defs = append(defs, &discordgo.ApplicationCommand{
 			Name:        c.name,
 			Description: c.description,
@@ -161,13 +161,13 @@ func (s *Session) runLastMonth(ctx context.Context, i *discordgo.InteractionCrea
 	s.editReplyEmbed(ctx, i, embeds...)
 }
 
-// runCommands renders the static catalogue as an ephemeral embed.
+// runCommands renders the static catalog as an ephemeral embed.
 // Pure-function reply — no DB, no async, no risk of timing out the
 // 3-second initial response window. Discord renders it only to the
 // invoker via MessageFlagsEphemeral.
 func (s *Session) runCommands(ctx context.Context, i *discordgo.InteractionCreate) {
 	var body string
-	for _, c := range catalogue {
+	for _, c := range catalog {
 		body += fmt.Sprintf("**/%s** — %s\n", c.name, c.description)
 	}
 	embed := &discordgo.MessageEmbed{

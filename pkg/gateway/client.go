@@ -301,6 +301,46 @@ func (c *Client) Followers(ctx context.Context) (int, error) {
 	return body.Total, nil
 }
 
+// Follower is one account following the channel. ID is the platform's stable
+// user id; Login is the Twitch login, or the channel title on YouTube.
+type Follower struct {
+	ID         string    `json:"id"`
+	Login      string    `json:"login"`
+	FollowedAt time.Time `json:"followed_at"`
+}
+
+// ListFollowers names every follower of the channel (GET /v1/followers/list).
+// The gateway mounts the route only for a platform that publishes the list, so
+// elsewhere this is an unexpected-status 404.
+func (c *Client) ListFollowers(ctx context.Context) ([]Follower, error) {
+	var body struct {
+		Followers []Follower `json:"followers"`
+	}
+	if err := c.getJSON(ctx, "/v1/followers/list", &body); err != nil {
+		return nil, err
+	}
+	return body.Followers, nil
+}
+
+// UserProfile is what the platform says in public about one user: the size of
+// their own audience, the account's age, its creator tier ("affiliate" /
+// "partner", empty for an ordinary account), and its avatar.
+type UserProfile struct {
+	Followers       int       `json:"followers"`
+	CreatedAt       time.Time `json:"created_at"`
+	BroadcasterType string    `json:"broadcaster_type"`
+	ProfileImageURL string    `json:"profile_image_url"`
+}
+
+// UserProfile reads login's public profile (GET /v1/users/{login}/profile). A
+// gateway whose platform has no such read answers 404, which comes back as an
+// error like any other non-200.
+func (c *Client) UserProfile(ctx context.Context, login string) (UserProfile, error) {
+	var p UserProfile
+	err := c.getJSON(ctx, "/v1/users/"+url.PathEscape(login)+"/profile", &p)
+	return p, err
+}
+
 // InboundKind says what a viewer did. It mirrors the gateway's provider.InboundKind
 // — duplicated by hand across the two repos, same convention as the eventbus
 // envelopes; keep in sync.
@@ -372,6 +412,9 @@ type InboundChatMessage struct {
 	// Color is the sender's chosen name color as "#RRGGBB"; empty when they
 	// never picked one, and on every platform but Twitch.
 	Color string `json:"color,omitempty"`
+	// ReceivedAt is when the gateway took the message off the platform's
+	// stream; zero from a gateway that polls its platform.
+	ReceivedAt time.Time `json:"received_at,omitzero"`
 }
 
 // InboundReply is the parent of a threaded reply: the id a reply send takes,

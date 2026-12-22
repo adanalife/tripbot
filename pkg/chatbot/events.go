@@ -19,9 +19,10 @@ import (
 // what a viewer has done can fall back on "nothing yet".
 type Events interface {
 	// Follow records that a viewer followed the channel — the rows behind
-	// any "followers gained" count.
-	Follow(ctx context.Context, username string) error
-	Subscribe(ctx context.Context, username string) error
+	// any "followers gained" count. Follow and Subscribe both carry the clip
+	// on screen when the notice arrived.
+	Follow(ctx context.Context, username string, airing events.Airing) error
+	Subscribe(ctx context.Context, username string, airing events.Airing) error
 	Unsubscribe(ctx context.Context, username string) error
 	// Raided records an incoming raid landing on the airing clip — the
 	// confounder any per-clip audience metric has to control for, since the
@@ -60,12 +61,12 @@ type realEvents struct {
 	cfg *c.TripbotConfig
 }
 
-func (r realEvents) Follow(ctx context.Context, username string) error {
-	return events.Follow(ctx, r.cfg, username)
+func (r realEvents) Follow(ctx context.Context, username string, airing events.Airing) error {
+	return events.Follow(ctx, r.cfg, username, airing)
 }
 
-func (r realEvents) Subscribe(ctx context.Context, username string) error {
-	return events.Subscribe(ctx, r.cfg, username)
+func (r realEvents) Subscribe(ctx context.Context, username string, airing events.Airing) error {
+	return events.Subscribe(ctx, r.cfg, username, airing)
 }
 
 func (r realEvents) Unsubscribe(ctx context.Context, username string) error {

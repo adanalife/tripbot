@@ -6,9 +6,9 @@ import (
 )
 
 // This file declares the onscreens *command* registry — the NATS subjects that
-// drive the on-screen overlays (timewarp, middle text, leaderboard, GPS, minimap)
-// plus the passive location feed, with each payload as a JSON Schema (draft
-// 2020-12). It is emitted as the sibling commands.json by
+// drive the on-screen overlays (timewarp, middle text, leaderboard, GPS, reply,
+// minimap, gas gauge, weather) plus the location and rotator-config feeds,
+// with each payload as a JSON Schema (draft 2020-12). It is emitted as the sibling commands.json by
 // `go generate ./pkg/contract`, exactly like eventbus.json.
 //
 // The distinction from eventbus.json: eventbus is *observations* tripbot
@@ -126,7 +126,7 @@ func commandSubject(overlay, verb, schemaTitle string, fields []field) orderedOb
 }
 
 // commandsContract builds the full onscreens command registry in stable on-disk
-// order, grouped by overlay (show before hide), then the reply overlay and the feeds.
+// order, grouped by overlay (show before hide), then the feeds.
 func commandsContract() orderedObject {
 	return orderedObject{
 		{"_comment", commandsComment},

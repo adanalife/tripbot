@@ -610,9 +610,9 @@ type songCount struct {
 	Count     int64     `json:"count"`
 	Askers    int64     `json:"askers"`
 	LastAsked time.Time `json:"last_asked"`
-	// PrevRank is the track's place on the same board over the window ending
-	// a day earlier, 0 when it wasn't on it; absent when that board couldn't
-	// be read.
+	// PrevRank is the track's place on the same board over the window before
+	// this one (prevWindow), 0 when it wasn't on it; absent when that board
+	// couldn't be read.
 	PrevRank *int `json:"prev_rank,omitempty"`
 }
 
