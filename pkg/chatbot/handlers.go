@@ -302,7 +302,7 @@ func (a *App) recordChat(ctx context.Context, line eventbus.ChatMessage) {
 		TsSec:     line.VideoTsSec,
 	})
 	if err != nil {
-		slog.ErrorContext(ctx, "error recording chat line", "err", err, "user", line.Username)
+		slog.ErrorContext(ctx, "error recording chat line", "err", err, "username", line.Username)
 	}
 }
 

@@ -71,12 +71,12 @@ func (s *Server) ignoreAddHandler(w http.ResponseWriter, r *http.Request) {
 	e, err := st.Add(r.Context(), body.UserID, body.Username, body.Reason,
 		time.Duration(body.DurationS)*time.Second)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "chat ignore write failed", "err", err, "user", body.Username)
+		slog.ErrorContext(r.Context(), "chat ignore write failed", "err", err, "username", body.Username)
 		http.Error(w, "couldn't save the ignore", http.StatusInternalServerError)
 		return
 	}
 	slog.InfoContext(r.Context(), "chat ignore added via console",
-		"user", e.Username, "user_key", e.UserKey, "duration_s", body.DurationS)
+		"username", e.Username, "user_key", e.UserKey, "duration_s", body.DurationS)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "platform": s.cfg.Platform, "ignore": e})
 }
