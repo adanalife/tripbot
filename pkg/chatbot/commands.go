@@ -80,7 +80,7 @@ var lastHelloTime time.Time = time.Now()
 // timewarp") it answers with that one command's Help line instead.
 func (a *App) commandsCmd(ctx context.Context, user *users.User, params []string) {
 	if len(params) > 0 {
-		a.Reply(ctx, a.helpFor(user, params[0]))
+		a.Reply(ctx, a.helpFor(ctx, user, params[0]))
 		return
 	}
 	featured := []string{
@@ -101,18 +101,19 @@ func (a *App) commandsCmd(ctx context.Context, user *users.User, params []string
 // a command disabled on this platform reads as unknown, and an admin command
 // stays unadvertised to anyone who couldn't run it — the same silence it keeps
 // when invoked.
-func (a *App) helpFor(user *users.User, name string) string {
+func (a *App) helpFor(ctx context.Context, user *users.User, name string) string {
 	trigger := "!" + strings.TrimPrefix(strings.ToLower(name), "!")
 	cmd, ok := a.singleWordLookup[trigger]
 	isAdmin := user != nil && user.Broadcaster
 	if !ok || cmd.Help == "" || (cmd.RequiresAdmin && !isAdmin) {
-		return "I don't know " + trigger + " — try !commands"
+		// the name is viewer text, so it isn't repeated back
+		return "I don't know that one — try !commands"
 	}
 	msg := cmd.Trigger + ": " + cmd.Help
 	switch {
 	case cmd.RequiresSubscriber && platformHasSubscribers[a.platform()]:
 		msg += " (subscribers)"
-	case cmd.RequiresFollow && followerGatingEnabled:
+	case cmd.RequiresFollow && a.emergency(ctx, followerGateFlagKey):
 		msg += " (followers)"
 	}
 	var aliases []string
@@ -132,6 +133,11 @@ func (a *App) helloCmd(ctx context.Context, user *users.User, params []string) {
 
 	// check if it was just a one-word hello
 	if len(params) > 0 {
+		return
+	}
+
+	// the broadcaster's "hey" is aimed at someone in chat, not at the bot
+	if user.Broadcaster {
 		return
 	}
 
@@ -190,7 +196,8 @@ func (a *App) followageCmd(ctx context.Context, user *users.User, params []strin
 	followedAt, ok := a.Twitch.FollowedAt(username)
 	if !ok {
 		if other {
-			a.Reply(ctx, fmt.Sprintf("@%s isn't following the channel.", username))
+			// the name is whatever the viewer typed, so it isn't repeated back
+			a.Reply(ctx, "They aren't following the channel.")
 		} else {
 			a.Reply(ctx, "You're not following yet — hit that follow button!")
 		}
@@ -342,6 +349,7 @@ func (a *App) weatherCmd(ctx context.Context, user *users.User, _ []string) {
 		a.Reply(ctx, "I couldn't fetch the weather for this spot, sorry!")
 		return
 	}
+	a.Onscreens.ShowWeather(ctx)
 	a.Reply(ctx, desc)
 }
 
@@ -399,7 +407,7 @@ func (a *App) locationCmd(ctx context.Context, user *users.User, _ []string) {
 		msg = "I couldn't pin down the exact spot, sorry!"
 	}
 	// record that they know the location now
-	user.SetLastLocationTime()
+	a.Sessions.SetLastLocationTime(user)
 	// the clip's own state when the playhead carries none: no geocoder
 	// round-trip just to label the reveal
 	a.noteReveal(user, "location", cmp.Or(s.at.State, s.vid.State))
@@ -407,8 +415,12 @@ func (a *App) locationCmd(ctx context.Context, user *users.User, _ []string) {
 }
 
 // noteReveal remembers that user just told chat the van is in state, for
-// recordGuess to stamp onto the guesses at that state that follow.
+// recordGuess to stamp onto the guesses at that state that follow. A reveal
+// that named no state gave nothing away, so it leaves the last one standing.
 func (a *App) noteReveal(user *users.User, command, state string) {
+	if state == "" {
+		return
+	}
 	a.lastRevealMu.Lock()
 	a.lastReveal = reveal{by: user.Username, command: command, state: state, at: time.Now()}
 	a.lastRevealMu.Unlock()
@@ -436,7 +448,7 @@ func (a *App) monthlyMilesLeaderboardCmd(ctx context.Context, user *users.User, 
 	leaderboard := a.Scoreboards.TopMiles(ctx, leaderboardSize)
 
 	// display leaderboard on screen
-	a.Onscreens.ShowLeaderboard(ctx, a.Scoreboards.MilesMonth()+" Miles", overlayRows(leaderboard, onscreenRows))
+	a.showNamedBoard(ctx, a.Scoreboards.MilesMonth()+" Miles", overlayRows(leaderboard, onscreenRows))
 
 	// build a message to send to chat
 	msg := fmt.Sprintf("Top %d miles this month: ", len(leaderboard)) + rankedList(leaderboard, "mi")
@@ -455,7 +467,7 @@ func (a *App) lifetimeMilesLeaderboardCmd(ctx context.Context, user *users.User,
 	leaderboard := lifetime[:size]
 
 	// display leaderboard on screen
-	a.Onscreens.ShowLeaderboard(ctx, "Total Miles", overlayRows(leaderboard, onscreenRows))
+	a.showNamedBoard(ctx, "Total Miles", overlayRows(leaderboard, onscreenRows))
 
 	// build a message to send to chat
 	msg := fmt.Sprintf("Top %d lifetime miles: ", size) + rankedList(leaderboard, "mi")
@@ -475,7 +487,7 @@ func (a *App) monthlyGuessLeaderboardCmd(ctx context.Context, user *users.User, 
 	}
 
 	// display leaderboard on screen
-	a.Onscreens.ShowLeaderboard(ctx, "Correct Guesses This Month", overlayRows(intLeaderboard, onscreenRows))
+	a.showNamedBoard(ctx, "Correct Guesses This Month", overlayRows(intLeaderboard, onscreenRows))
 
 	// build a message to send to chat
 	msg := fmt.Sprintf("Top %d correct guesses this month: ", len(intLeaderboard)) + rankedList(intLeaderboard, "")
@@ -530,7 +542,7 @@ func (a *App) lastMonthBoards(ctx context.Context, username string) (line string
 
 	var parts []string
 	if len(miles) > 0 {
-		a.Onscreens.ShowLeaderboard(ctx, name+" Miles (final)", overlayRows(miles, onscreenRows))
+		a.showNamedBoard(ctx, name+" Miles (final)", overlayRows(miles, onscreenRows))
 		parts = append(parts, "Miles: "+rankedList(overlayRows(miles, podiumRows), "mi"))
 	}
 	if len(guesses) > 0 {
@@ -614,6 +626,19 @@ func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 		// this refusal has to be recorded from inside the handler. It's the one
 		// refusal a rollup can compare against a *successful* guess by the same
 		// viewer, which is what makes the guess history readable.
+		a.recordRefusal(ctx, events.CommandRefusal{
+			Username: user.Username,
+			Command:  "!guess",
+			Args:     strings.Join(params, " "),
+			Reason:   events.RefusedCooldown,
+		})
+		return
+	}
+
+	// A correct guess warps, so a crowd guessing every state could chain
+	// warps; the playback cooldown spaces them. Refusing before the answer is
+	// checked keeps a held-back correct guess from confirming the state to chat.
+	if a.warpCoolingDown(ctx, user) {
 		a.recordRefusal(ctx, events.CommandRefusal{
 			Username: user.Username,
 			Command:  "!guess",
@@ -816,7 +841,7 @@ func (a *App) stateCmd(ctx context.Context, user *users.User, params []string) {
 	}
 	msg := fmt.Sprintf("We're in %s", state)
 	// record that they know the location now
-	user.SetLastLocationTime()
+	a.Sessions.SetLastLocationTime(user)
 	a.noteReveal(user, "state", state)
 	a.Reply(ctx, msg)
 }
@@ -863,15 +888,25 @@ func (a *App) reportCmd(ctx context.Context, user *users.User, params []string) 
 		})
 		return
 	}
-	// Always log to slog (→ stderr + Sentry via the slog→Sentry handler)
-	// as the durable audit trail.
-	slog.ErrorContext(ctx, "!report", "err", fmt.Errorf("viewer report from %s: %s", reporter, message))
+	// The first reportAlertsPerWindow reports in each reportAlertWindow go out
+	// as alerts, so a second reporter's detail ("no audio") still arrives after
+	// a bare !report, and a crowd reporting at once is a few Sentry events and
+	// Discord posts rather than one per chatter. A held report still gets its
+	// own log line as the audit trail, and the next alert carries the count.
+	send, held := a.reportAlert(time.Now())
+	if !send {
+		slog.InfoContext(ctx, "viewer report held back from alerting", "username", reporter, "text", message)
+		a.Reply(ctx, "Thank you, I will look into this ASAP!")
+		return
+	}
+	// slog → stderr + Sentry via the slog→Sentry handler
+	slog.ErrorContext(ctx, "!report", "err", fmt.Errorf("viewer report from %s: %s", reporter, message), "held", held)
 	// Fire-and-forget to Discord for real-time notification. Skipped
 	// silently when DISCORD_ALERTS_WEBHOOK is unset (e.g. local dev) —
 	// the slog/Sentry path still fires so nothing is lost.
 	if webhook := a.Cfg.DiscordAlertsWebhook; webhook != "" {
 		if isDiscordWebhookURL(webhook) {
-			go postReportToDiscord(webhook, reporter, message)
+			go postReportToDiscord(webhook, reporter, message, held)
 		} else {
 			// A misconfigured secret (e.g. the SM placeholder string) would
 			// otherwise log a "unsupported protocol scheme" ERROR on every
@@ -908,6 +943,31 @@ func (a *App) reportAllowed(username string, now time.Time) bool {
 	return true
 }
 
+// At most reportAlertsPerWindow report alerts go out per reportAlertWindow,
+// channel-wide. The window opens at the first report after the last one closed.
+const (
+	reportAlertWindow     = 5 * time.Minute
+	reportAlertsPerWindow = 3
+)
+
+// reportAlert reports whether a report at now goes out as an alert. When it
+// does, held is how many reports were held back since the previous alert;
+// when it doesn't, this report joins that count.
+func (a *App) reportAlert(now time.Time) (send bool, held int) {
+	a.reportedAtMu.Lock()
+	defer a.reportedAtMu.Unlock()
+	if now.Sub(a.reportWindowStart) >= reportAlertWindow {
+		a.reportWindowStart, a.reportAlertsSent = now, 0
+	}
+	if a.reportAlertsSent >= reportAlertsPerWindow {
+		a.reportsHeld++
+		return false, 0
+	}
+	a.reportAlertsSent++
+	held, a.reportsHeld = a.reportsHeld, 0
+	return true, held
+}
+
 // reportWebhookWarnOnce bounds the misconfigured-webhook warning to one line
 // per process instead of one per !report invocation.
 var reportWebhookWarnOnce sync.Once
@@ -922,12 +982,22 @@ func isDiscordWebhookURL(s string) bool {
 // Runs in a goroutine off the chat-handler path so chat doesn't block on
 // Discord latency; uses a fresh ctx with a 5s timeout because the
 // caller's ctx is already detached.
-func postReportToDiscord(webhookURL, username, message string) {
+// reportDiscordContent is the Discord line for a report alert; held is how
+// many reports since the last alert were held back from posting.
+func reportDiscordContent(username, message string, held int) string {
+	content := fmt.Sprintf("**!report** from @%s: %s", username, message)
+	if held > 0 {
+		content += fmt.Sprintf(" (+%d more since the last alert, in the logs)", held)
+	}
+	return content
+}
+
+func postReportToDiscord(webhookURL, username, message string, held int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	payload, err := json.Marshal(map[string]any{
-		"content": fmt.Sprintf("**!report** from @%s: %s", username, message),
+		"content": reportDiscordContent(username, message, held),
 		// The message is viewer text, so it must not ping @everyone, @here,
 		// a role, or a user.
 		"allowed_mentions": map[string][]string{"parse": {}},

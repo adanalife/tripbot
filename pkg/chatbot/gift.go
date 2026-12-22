@@ -30,7 +30,7 @@ type IncomingGift struct {
 const giftFlagKey = "chatbot.gifts"
 
 // giftEffectFloor is the shortest gap between two gift-driven effects. Gifts
-// deliberately bypass the 20s chat playback rate-limit — a viewer paid for the
+// deliberately bypass the chat playback rate-limit (warpCooldown) — a viewer paid for the
 // jump — but the warp overlay runs ~4.6s over an 800ms cover delay, so two
 // gifts inside that window would stack covers and jump the playhead mid-warp.
 // The floor is just long enough for one warp to finish.

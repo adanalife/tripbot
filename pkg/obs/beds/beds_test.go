@@ -803,14 +803,13 @@ func TestSchedule_ReportsThePendingTuneWithoutClaimingIt(t *testing.T) {
 		t.Error("the pending station is being reported as the live one")
 	}
 
-	// Wait on the pending flag, not the bed. applyPending records the station,
-	// switches the bed, and only then clears pending — so the cleared flag is the
-	// one signal that the whole tune has landed. Waiting on the bed instead
-	// asserts inside the window between the bed moving and the flag clearing,
-	// which fails a store that is working correctly.
+	// Wait on the bed and the pending flag together: the bed moves inside the
+	// OBS call and the flag clears just after it, so the bed alone would let
+	// the assertions below race the flag.
 	waitFor(t, "the tune to land", func() bool {
 		_, pending := s.Pending()
-		return !pending
+		bed, _ := s.Current()
+		return !pending && bed == Radio
 	})
 	if got := s.Station(); got != "lofi" {
 		t.Errorf("station = %q after the tune landed, want lofi", got)
@@ -1135,6 +1134,34 @@ func TestSchedule_LandingSwitchKeepsTheNextOnePending(t *testing.T) {
 		_, pending := s.Pending()
 		return bed == CarHum && !pending
 	})
+}
+
+// A switch inside its OBS call still reads as pending: the store has already
+// recorded its station, and OBS has not started playing it, so the marker is
+// what keeps a reader from naming a station nobody is hearing.
+func TestPending_StaysSetWhileTheSwitchReachesOBS(t *testing.T) {
+	switchDelay = time.Hour
+	t.Cleanup(func() { switchDelay = 0 })
+
+	o := &gatedOBS{entered: make(chan struct{}), release: make(chan struct{})}
+	s := NewStore(o, CarHum, shareDir(t, 3), "twitch")
+	ctx := context.Background()
+	if err := s.SetStation(ctx, "lofi"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.ApplyNow(ctx) }()
+	<-o.entered // the switch is now inside its OBS call
+	if sw, ok := s.Pending(); !ok || sw.Station != "lofi" {
+		t.Errorf("pending = %+v, %v mid-apply; want the lofi tune still pending", sw, ok)
+	}
+	close(o.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, pending := s.Pending(); pending {
+		t.Error("the switch still reads as pending after landing")
+	}
 }
 
 // The countdown's "do it now": the waiting switch lands before the call

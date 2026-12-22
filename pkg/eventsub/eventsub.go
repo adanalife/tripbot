@@ -74,6 +74,10 @@ type Handlers struct {
 	// OnRaid fires on channel.raid — another channel raiding this one,
 	// carrying the raiding broadcaster's name and the party size.
 	OnRaid func(from string, viewers int)
+	// OnCheer fires on channel.cheer — a viewer cheering bits, carrying how
+	// many and whether the cheer was anonymous (in which case username is
+	// empty).
+	OnCheer func(username string, bits int, isAnonymous bool)
 	// OnMissingScopes receives the scopes the broadcaster grant lacks after
 	// every subscribe round: the scopes of the event types Twitch refused with
 	// 403, sorted, or empty when nothing was refused, so a later clean round
@@ -89,6 +93,7 @@ var requiredScope = map[twitch.EventSubscription]string{
 	twitch.SubChannelSubscriptionEnd:     "channel:read:subscriptions",
 	twitch.SubChannelSubscriptionGift:    "channel:read:subscriptions",
 	twitch.SubChannelSubscriptionMessage: "channel:read:subscriptions",
+	twitch.SubChannelCheer:               "bits:read",
 }
 
 // Config is the static input Run needs to subscribe. ClientID matches
@@ -185,6 +190,11 @@ func Run(ctx context.Context, cfg Config, h Handlers) error {
 			h.OnRaid(e.FromBroadcasterUserName, e.Viewers)
 		})
 	}
+	if h.OnCheer != nil {
+		client.OnEventChannelCheer(func(e twitch.EventChannelCheer) {
+			h.OnCheer(e.UserName, e.Bits, e.IsAnonymous)
+		})
+	}
 
 	// The library runs OnWelcome on a goroutine of its own, so the socket can
 	// close — or ctx be canceled — while a subscribe round is still running.
@@ -264,6 +274,11 @@ func Run(ctx context.Context, cfg Config, h Handlers) error {
 				// channel. It's the one subscription here that needs no auth
 				// scope beyond a valid token.
 				"to_broadcaster_user_id": cfg.BroadcasterUserID,
+			})
+		}
+		if h.OnCheer != nil {
+			sub(twitch.SubChannelCheer, map[string]string{
+				"broadcaster_user_id": cfg.BroadcasterUserID,
 			})
 		}
 

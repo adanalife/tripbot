@@ -91,7 +91,7 @@ func (a *App) showRotatingLeaderboard(ctx context.Context, roll float64) {
 	if len(rows) == 0 {
 		return
 	}
-	a.Onscreens.ShowLeaderboard(ctx, title, rows)
+	a.showNamedBoard(ctx, title, rows)
 }
 
 // fetchLeaderboard returns the overlay title and rows for the given kind.

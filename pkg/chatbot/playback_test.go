@@ -42,6 +42,43 @@ func runAsAdmin(t *testing.T, fn func()) {
 	fn()
 }
 
+// Inside warpCooldown a viewer's jump is refused with the wait line; past it,
+// and for the broadcaster at any time, it goes ahead.
+func TestWarpCoolingDown(t *testing.T) {
+	prev := lastTimewarpTime()
+	t.Cleanup(func() { setLastTimewarpTime(prev) })
+	app := newTestApp(video.Video{})
+	out, says := captureSay(t, app)
+	ctx := context.Background()
+	broadcaster := newTestUser("dana")
+	broadcaster.Broadcaster = true
+
+	setLastTimewarpTime(time.Now().Add(-warpCooldown / 2))
+	if !app.warpCoolingDown(ctx, newTestUser("viewer1")) || !strings.Contains(out(), "Still warping") {
+		t.Errorf("viewer inside the cooldown: want a refusal with the wait line, got %q", out())
+	}
+	if app.warpCoolingDown(ctx, broadcaster) {
+		t.Error("broadcaster was held to the cooldown")
+	}
+	setLastTimewarpTime(time.Now().Add(-warpCooldown))
+	if app.warpCoolingDown(ctx, newTestUser("viewer1")) {
+		t.Error("viewer still refused once the cooldown has passed")
+	}
+	if says() != 1 {
+		t.Errorf("Say() calls = %d, want only the one refusal", says())
+	}
+}
+
+// settleWarpClock pins the last timewarp an hour back, past
+// warpCooldown, restoring it afterwards — the clock is package state
+// another test may have just stamped.
+func settleWarpClock(t *testing.T) {
+	t.Helper()
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Now().Add(-time.Hour))
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+}
+
 // --- timewarpCmd ---
 
 func TestTimewarpCmd_AdminDrivesPlaybackChain(t *testing.T) {
@@ -273,6 +310,7 @@ func TestBackCmd_AdminDrivesPlaybackChain(t *testing.T) {
 // the correct-guess chain rather than just a side effect.
 
 func TestGuessCmd_CorrectGuess_RefreshesVideoAfterTimewarp(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	recVideo := &recordingVideo{Vid: vid}
@@ -512,9 +550,9 @@ func TestJumpCmd_NonStateSaysNotAState(t *testing.T) {
 		params  []string
 		wantSay string
 	}{
-		{[]string{"request"}, "Request isn't a state!"},
-		{[]string{"beach"}, "Beach isn't a state!"},
-		{[]string{"north", "atlantis"}, "North Atlantis isn't a state!"},
+		{[]string{"request"}, "That isn't a state!"},
+		{[]string{"beach"}, "That isn't a state!"},
+		{[]string{"north", "atlantis"}, "That isn't a state!"},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.params, " "), func(t *testing.T) {

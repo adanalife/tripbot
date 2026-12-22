@@ -117,6 +117,10 @@ type App struct {
 	// shares with the session cron; nil (tests, an instance with no sampling)
 	// leaves messages uncounted.
 	ChatCounter ChatCounter
+	// Ignores is the bot's ignore list: a sender on it is recorded and shown in
+	// the console but never reaches the command path. cmd/tripbot wires the
+	// platform's ignorelist.List once the DB is up; nil ignores no one.
+	Ignores IgnoreList
 
 	// commands is this App's command registry (built by buildRegistry);
 	// singleWordLookup / multiWordLookup index it by trigger + alias for
@@ -146,6 +150,18 @@ type App struct {
 	// inside reportCooldown can't spam Discord and Sentry.
 	reportedAtMu sync.Mutex
 	reportedAt   map[string]time.Time
+	// reportWindowStart opens the current channel-wide report alert window,
+	// reportAlertsSent counts the alerts that have gone out in it, and
+	// reportsHeld the reports held back since the last alert; all guarded by
+	// reportedAtMu.
+	reportWindowStart time.Time
+	reportAlertsSent  int
+	reportsHeld       int
+	// lastFind is when the last !find search ran, channel-wide.
+	lastFindMu sync.Mutex
+	lastFind   time.Time
+	// finds tracks the !find searches running off the chat loop.
+	finds sync.WaitGroup
 	// lastReveal is the most recent chat command that named where the van is
 	// (!location, !state, or a !jump to a named state), so a guess at that
 	// state soon after is stamped with who gave the answer away and how long
@@ -154,6 +170,9 @@ type App struct {
 	// someone else's answer is the thing being measured.
 	lastRevealMu sync.Mutex
 	lastReveal   reveal
+
+	// flood holds the limiter state for the emergency rate-limit switches.
+	flood floodGuard
 }
 
 // reveal is one answer-naming command: who, which, when, and the state it
@@ -207,10 +226,39 @@ const subscriberMsg = "You must be a subscriber to run that command :)"
 // The %s is the trigger as the viewer typed it.
 const wrongPlatformMsg = "Sorry, %s doesn't work on this platform :("
 
-// followerGatingEnabled toggles the RequiresFollow access check in
-// checkAccess. Disabled for launch so first-time viewers aren't told to
-// follow before they can try commands. Flip back to true to re-enable.
-var followerGatingEnabled = false
+// Emergency switches for a chat flood, flipped from the admin console's flags
+// list. On means the measure is in force, so a missing row reads as normal
+// operation. They are channel-wide: evaluated with no per-user targeting.
+const (
+	// modsOnlyFlagKey drops every command from a non-mod without a reply or
+	// an event row.
+	modsOnlyFlagKey = "emergency.commands_mods_only"
+	// followerGateFlagKey turns on the RequiresFollow access check, which
+	// first-time viewers otherwise never meet.
+	followerGateFlagKey = "emergency.follower_gate"
+	// quietFollowsFlagKey records new follows without the chat thank-you.
+	quietFollowsFlagKey = "emergency.quiet_follows"
+	// userCooldownFlagKey lets each non-mod run one command per userCooldown.
+	userCooldownFlagKey = "emergency.user_cooldown"
+	// commandBudgetFlagKey caps non-mod commands at channelBudget per
+	// channelBudgetWindow.
+	commandBudgetFlagKey = "emergency.command_budget"
+	// noRepliesFlagKey runs non-mods' commands without answering them.
+	noRepliesFlagKey = "emergency.no_replies"
+	// skipChatLogFlagKey stops logging and storing ordinary chat lines.
+	skipChatLogFlagKey = "emergency.skip_chat_log"
+	// findOffFlagKey turns !find off for everyone but the broadcaster.
+	findOffFlagKey = "emergency.find_off"
+	// noNamesFlagKey keeps viewer names off the overlay: the timewarp credit
+	// is blanked, the miles and guess leaderboards stay in chat only, and the
+	// leaderboard rotation pauses.
+	noNamesFlagKey = "emergency.no_names_on_screen"
+)
+
+// emergency reads one of the emergency switches.
+func (a *App) emergency(ctx context.Context, key string) bool {
+	return a.Flags.Bool(ctx, key, feature.EvalContext{})
+}
 
 // Chatter is designed to post a randomized message on a timer.
 // Right now it just posts random "help messages."

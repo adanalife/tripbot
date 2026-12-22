@@ -144,11 +144,12 @@ func (v Video) Place() string {
 
 // The two ORDER BY booleans do the preference in one pass: Postgres sorts
 // false before true, so rows within ocrWindow come first, then within those
-// the ones read off the frame, then nearest wins.
+// the measured ones (read off the frame, or from the recording's own GPS
+// block), then nearest wins.
 const coordAtQuery = `
 SELECT lat, lng, state, city, city_m FROM video_coords
 WHERE video_id = @vid AND ts_sec IS NOT NULL AND abs(ts_sec - @ts) <= @window
-ORDER BY abs(ts_sec - @ts) > @ocr, source <> 'ocr', abs(ts_sec - @ts)
+ORDER BY abs(ts_sec - @ts) > @ocr, source NOT IN ('ocr', 'gps'), abs(ts_sec - @ts)
 LIMIT 1`
 
 // CoordAt returns where the van was `at` into vid, from the per-moment track

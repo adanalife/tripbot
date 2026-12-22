@@ -21,6 +21,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/eventsub"
 	"github.com/adanalife/tripbot/pkg/feature"
 	"github.com/adanalife/tripbot/pkg/gateway"
+	"github.com/adanalife/tripbot/pkg/ignorelist"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 	"github.com/adanalife/tripbot/pkg/locationfeed"
 	"github.com/adanalife/tripbot/pkg/natsclient"
@@ -295,6 +296,7 @@ func (t *Tripbot) Run() {
 	t.findInitialVideo()
 	// after findInitialVideo: its DB round-trip proves the DB is reachable
 	t.recordDeploy(ctx)
+	t.recordSchemaDeploy(ctx)
 	instrumentation.ChannelLive.OnTransition = t.streamTransitionHook() // before any liveness poll starts below
 	go t.reportOrphanedSessions(ctx, time.Now())
 	t.app.Video = chatbot.NewVideoAdapter(t.player, t.cfg.Corpora)          // commands read the same Player the cron refreshes
@@ -315,6 +317,7 @@ func (t *Tripbot) Run() {
 	t.sessions.InitLeaderboard(context.Background())
 	t.startFeatureFlags(ctx)
 	t.startRotatorEditing()
+	t.startIgnoreList(ctx)
 	// Install the outbound chat client before anything that can post through
 	// it: EventSub's follow/sub announcements, the cron's rotators, and the
 	// chat.send subscriber all start below.
@@ -539,6 +542,19 @@ func (t *Tripbot) startRotatorEditing() {
 	t.rotatorStore = rotatorstore.New(database.GormDB())
 	t.srv.SetRotators(t.rotatorStore,
 		onscreensClient.New(natsclient.DefaultPublisher(), t.cfg.Environment, t.cfg.Platform))
+}
+
+// startIgnoreList loads this platform's chat ignore list and hands the one
+// in-memory copy to both readers: the chatbot, which checks every inbound
+// message against it, and the console's /api/chat/ignores. A failed load is
+// logged and the list starts empty, so the console can still add to it.
+func (t *Tripbot) startIgnoreList(ctx context.Context) {
+	list := ignorelist.New(database.GormDB(), t.cfg.Platform)
+	if err := list.Load(ctx); err != nil {
+		slog.ErrorContext(ctx, "couldn't load the chat ignore list", "err", err)
+	}
+	t.app.Ignores = list
+	t.srv.SetIgnores(list)
 }
 
 // ensureRotatorCopyPublished declares the rotator-copy last-value stream and
@@ -1016,6 +1032,7 @@ func (t *Tripbot) eventSubAttempt(ctx context.Context, token string) error {
 		OnGift:        t.app.AnnounceGiftSub,
 		OnResub:       t.app.AnnounceResub,
 		OnRaid:        t.app.RecordRaid,
+		OnCheer:       t.app.AnnounceCheer,
 		// The console's auth card reads this through the auth status
 		// snapshot, so a short grant shows as needing a re-consent.
 		OnMissingScopes: mytwitch.SetBroadcasterMissingScopes,
@@ -1331,6 +1348,15 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		}, gocron.WithStartAt(gocron.WithStartImmediately()))
 	}
 
+	// YouTube's half of the follower diff, against its own gateway: the
+	// unfollow rows are stamped with this instance's platform.
+	if !t.platformIsTwitch() && t.cfg.YouTubeAPIURL != "" {
+		ytGateway := gateway.New(t.cfg.YouTubeAPIURL)
+		t.addJob(followerDiffInterval, "youtube.FollowerDiff", func(ctx context.Context) {
+			t.diffFollowers(ctx, ytGateway)
+		}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	}
+
 	// The facebook analog of the youtube ticker above: snapshot the Page's
 	// current broadcast (video id + public/unpublished privacy) so the
 	// console can badge and link an unpublished rehearsal, which the Page
@@ -1379,6 +1405,11 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 	t.addJob(5*time.Minute, "users.PrintCurrentSession", t.sessions.PrintCurrentSession)
 	t.addJob(5*time.Minute, "twitch.GetSubscribers", t.refreshSubscribers)
 	t.addJob(5*time.Minute, "twitch.GetFollowerCount", t.refreshFollowerCount)
+	t.addJob(followerDiffInterval, "twitch.FollowerDiff", func(ctx context.Context) {
+		if t.gateway != nil {
+			t.diffFollowers(ctx, t.gateway)
+		}
+	}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	// Run publishes the first snapshot once NATS is connected; this keeps it
 	// fresh. Registered here rather than as its own goroutine so a panic in the
 	// token read is recovered and each publish gets a span and duration metric.

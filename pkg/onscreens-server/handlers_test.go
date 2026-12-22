@@ -55,8 +55,8 @@ func TestRenderMiddleTextEmitsHTMLMode(t *testing.T) {
 	if !strings.Contains(body, `data-html="true"`) {
 		t.Fatalf("expected data-html=\"true\" on middle-text root, got body:\n%s", body)
 	}
-	if !strings.Contains(body, "#root code") {
-		t.Fatalf("expected #root code CSS in middle-text render, got body:\n%s", body)
+	if !strings.Contains(body, ".osc code") {
+		t.Fatalf("expected .osc code CSS in middle-text render, got body:\n%s", body)
 	}
 }
 
@@ -150,27 +150,59 @@ func TestRenderRotatorsCarryTheirBudgets(t *testing.T) {
 					t.Errorf("render missing %q", want)
 				}
 			}
-			// The shrink-to-fit constants land in a <script>, where html/template
-			// pads an injected number ("= 18 ;"), so these match on the value
-			// rather than on exact spacing.
-			for _, want := range []struct {
-				name  string
-				value int
-			}{
-				{"MAX_FONT_PX", b.FontSizePx},
-				{"MIN_FONT_PX", b.MinFontSizePx},
-				{"FIT_WIDTH_PX", b.FitWidthPx},
+			// The shrink-to-fit pass reads its limits off the box, and the
+			// anchored class is what it keys off.
+			for _, want := range []string{
+				fmt.Sprintf(`data-max-font="%d"`, b.FontSizePx),
+				fmt.Sprintf(`data-min-font="%d"`, b.MinFontSizePx),
+				fmt.Sprintf(`data-fit-width="%d"`, b.FitWidthPx),
+				`class="osc anchored hidden"`,
 			} {
-				re := regexp.MustCompile(want.name + `\s*=\s*` + fmt.Sprint(want.value) + `\s*;`)
-				if !re.MatchString(body) {
-					t.Errorf("render missing %s = %d", want.name, want.value)
+				if !strings.Contains(body, want) {
+					t.Errorf("render missing %s", want)
 				}
 			}
-			// Anchored mode is what the shrink-to-fit pass keys off.
-			if !strings.Contains(body, `data-anchored="true"`) {
-				t.Error("rotator render should be in anchored mode")
-			}
 		})
+	}
+}
+
+// The HUD page is the one browser source OBS loads, so an overlay registered
+// without a place on it would never reach the stream. Each overlay gets exactly
+// one box, positioned on the canvas, with the timewarp layer after them all.
+func TestHUDCarriesEveryOverlay(t *testing.T) {
+	s := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/onscreens/render/hud", nil)
+	req = mux.SetURLVars(req, map[string]string{"name": hudPage})
+	rec := httptest.NewRecorder()
+	s.onscreensRenderHandler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	if len(hudLayout) != len(onscreenRegistry)-1 {
+		t.Errorf("hudLayout has %d boxes, want one per registered overlay but timewarp (%d)", len(hudLayout), len(onscreenRegistry)-1)
+	}
+	warp := strings.Index(body, `<div id="warp">`)
+	if warp < 0 {
+		t.Fatal("hud render has no timewarp layer")
+	}
+	for slug := range onscreenRegistry {
+		if slug == SlugTimewarp {
+			continue
+		}
+		box := fmt.Sprintf(`<div id="osc-%s" `, slug)
+		if n := strings.Count(body, box); n != 1 {
+			t.Errorf("%s: %d boxes on the hud, want 1", slug, n)
+		}
+		if at := strings.Index(body, box); at > warp {
+			t.Errorf("%s: box comes after the timewarp layer, which must cover it", slug)
+		}
+		rule := regexp.MustCompile(`#osc-` + slug + ` \{[^}]*position: absolute; left: \d+px; top: \d+px; width: [1-9]\d*px; height: [1-9]\d*px;`)
+		if !rule.MatchString(body) {
+			t.Errorf("%s: no canvas position in the hud stylesheet", slug)
+		}
 	}
 }
 

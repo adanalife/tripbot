@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
@@ -51,13 +52,13 @@ var writers = []struct {
 		return Logout(ctx, cfg, "someone", uuid.New(), nil, Airing{})
 	}},
 	{"Subscribe", "subscribe", func(ctx context.Context, cfg *c.TripbotConfig) error {
-		return Subscribe(ctx, cfg, "someone")
+		return Subscribe(ctx, cfg, "someone", Airing{})
 	}},
 	{"Unsubscribe", "unsubscribe", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return Unsubscribe(ctx, cfg, "someone")
 	}},
 	{"Follow", "follow", func(ctx context.Context, cfg *c.TripbotConfig) error {
-		return Follow(ctx, cfg, "someone")
+		return Follow(ctx, cfg, "someone", Airing{})
 	}},
 	{"Correction", "correction", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return Correction(ctx, cfg, "someone", -1.5)
@@ -99,6 +100,9 @@ var writers = []struct {
 		return CommandRan(ctx, cfg, CommandRun{
 			Username: "someone", Command: "!location",
 		})
+	}},
+	{"Unfollow", "unfollow", func(ctx context.Context, cfg *c.TripbotConfig) error {
+		return Unfollow(ctx, cfg, "someone", "42", nil, time.Now())
 	}},
 	{"ConsoleAction", "console_action", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return ConsoleAction(ctx, cfg, ConsoleActionMeta{
@@ -169,6 +173,12 @@ func TestSessionWritersRecordAiring(t *testing.T) {
 		}},
 		{"Logout", "logout", func(ctx context.Context, cfg *c.TripbotConfig) error {
 			return Logout(ctx, cfg, "someone", uuid.New(), nil, Airing{VideoID: 42, TsSec: &ts})
+		}},
+		{"Follow", "follow", func(ctx context.Context, cfg *c.TripbotConfig) error {
+			return Follow(ctx, cfg, "someone", Airing{VideoID: 42, TsSec: &ts})
+		}},
+		{"Subscribe", "subscribe", func(ctx context.Context, cfg *c.TripbotConfig) error {
+			return Subscribe(ctx, cfg, "someone", Airing{VideoID: 42, TsSec: &ts})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

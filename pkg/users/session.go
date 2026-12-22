@@ -274,7 +274,7 @@ func (s *Sessions) logout(ctx context.Context, username string) {
 	if !u.IsBot {
 		loggedInDur := time.Since(u.LoggedIn)
 		slog.InfoContext(ctx, "logging out user",
-			"user", u.String(),
+			"username", u.Username,
 			"duration", durafmt.ParseShort(loggedInDur).String(),
 			"session_miles", sessionMiles,
 		)

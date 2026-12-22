@@ -6,9 +6,9 @@ import (
 )
 
 // This file declares the onscreens *command* registry — the NATS subjects that
-// drive the on-screen overlays (timewarp, middle text, leaderboard, GPS, minimap)
-// plus the passive location feed, with each payload as a JSON Schema (draft
-// 2020-12). It is emitted as the sibling commands.json by
+// drive the on-screen overlays (timewarp, middle text, leaderboard, GPS, reply,
+// minimap, gas gauge, weather) plus the location and rotator-config feeds,
+// with each payload as a JSON Schema (draft 2020-12). It is emitted as the sibling commands.json by
 // `go generate ./pkg/contract`, exactly like eventbus.json.
 //
 // The distinction from eventbus.json: eventbus is *observations* tripbot
@@ -53,6 +53,11 @@ var (
 		{"title", strType(), true},
 		{"rows", arrayType(arrayType(strType())), true},
 	}
+	gaugeShowFields = []field{
+		{"emitted_at", dateType(), true},
+		{"fraction", numType(), true},
+		{"label", strType(), false},
+	}
 	replyShowFields = []field{
 		{"emitted_at", dateType(), true},
 		{"username", strType(), true},
@@ -88,8 +93,8 @@ var (
 		{"right", objectSchema("RotatorCorner", rotatorCornerFields), true},
 		{"rare_message", strType(), false},
 	}
-	// commandFields is the bare envelope shared by every hide plus gps.show and
-	// minimap.show —
+	// commandFields is the bare envelope shared by every hide plus gps.show,
+	// minimap.show and weather.show —
 	// the pkg/onscreens-events Command type (no data beyond the envelope).
 	commandFields = []field{
 		{"emitted_at", dateType(), true},
@@ -102,6 +107,7 @@ var commandEnvelopeFields = map[string][]field{
 	"MiddleShow":      middleShowFields,
 	"TimewarpShow":    timewarpShowFields,
 	"LeaderboardShow": leaderboardShowFields,
+	"GaugeShow":       gaugeShowFields,
 	"ReplyShow":       replyShowFields,
 	"LocationData":    locationUpdateFields,
 	"RotatorConfig":   rotatorConfigFields,
@@ -120,7 +126,7 @@ func commandSubject(overlay, verb, schemaTitle string, fields []field) orderedOb
 }
 
 // commandsContract builds the full onscreens command registry in stable on-disk
-// order, grouped by overlay (show before hide), then the reply overlay and the feeds.
+// order, grouped by overlay (show before hide), then the feeds.
 func commandsContract() orderedObject {
 	return orderedObject{
 		{"_comment", commandsComment},
@@ -137,6 +143,9 @@ func commandsContract() orderedObject {
 			{"reply_show", commandSubject("reply", "show", "ReplyShow", replyShowFields)},
 			{"minimap_show", commandSubject("minimap", "show", "Command", commandFields)},
 			{"minimap_hide", commandSubject("minimap", "hide", "Command", commandFields)},
+			{"gauge_show", commandSubject("gauge", "show", "GaugeShow", gaugeShowFields)},
+			{"gauge_hide", commandSubject("gauge", "hide", "Command", commandFields)},
+			{"weather_show", commandSubject("weather", "show", "Command", commandFields)},
 			{"location_update", commandSubject("location", "update", "LocationData", locationUpdateFields)},
 			{"rotator_config", commandSubject("rotator", "config", "RotatorConfig", rotatorConfigFields)},
 		}},

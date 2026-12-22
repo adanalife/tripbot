@@ -35,6 +35,7 @@ type Server struct {
 	cfg     *c.OnscreensServerConfig
 
 	GPS          *Onscreen
+	GasGauge     *Onscreen
 	Leaderboard  *Onscreen
 	LeftRotator  *Onscreen
 	MiddleText   *Onscreen
@@ -58,6 +59,10 @@ type Server struct {
 	// to apply. Server-level rather than a field on the Onscreen: it's styling
 	// for one overlay, not state every overlay has.
 	timewarpNoBackground atomic.Bool
+
+	// weatherUntil is the Unix-nano end of a !weather turn, which shows the
+	// weather overlay outside its schedule (see weatherOnTurn).
+	weatherUntil atomic.Int64
 
 	// middleExpiry is the pending auto-hide for the middle text, when the show
 	// that set it asked for one. Held so the next show can cancel it —
@@ -97,6 +102,7 @@ func New(cfg Config) *Server {
 		LeftRotator:  left.osc,
 		MiddleText:   newMiddleText(),
 		Minimap:      newMinimap(),
+		GasGauge:     newOnscreen(defaultSleepInterval),
 		RightRotator: right.osc,
 		Timewarp:     newTimewarp(),
 		left:         left,
@@ -137,9 +143,9 @@ func (s *Server) Start(ctx context.Context) error {
 	// version endpoint — returns build metadata as JSON
 	r.Handle("/version", httpmw.Tagged("/version", s.versionHandler)).Methods("GET", "HEAD")
 
-	// onscreen endpoints — commands (middle / leaderboard / timewarp / gps / minimap)
-	// arrive over NATS now (see nats.go); only the browser-source feeds
-	// remain on HTTP: state JSON, per-onscreen HTML pages, and image assets.
+	// onscreen endpoints — every overlay command arrives over NATS (see
+	// nats.go); HTTP serves only the browser-source feeds: state JSON,
+	// per-onscreen HTML pages, and image assets.
 	osc := r.PathPrefix("/onscreens").Methods("GET").Subrouter()
 	osc.Handle("/state.json", httpmw.Tagged("/onscreens/state.json", s.onscreensStateHandler))
 	osc.Handle("/render/{name}", httpmw.Tagged("/onscreens/render/{name}", s.onscreensRenderHandler))

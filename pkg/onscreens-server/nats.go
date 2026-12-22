@@ -48,6 +48,9 @@ func (s *Server) StartNATSSubscribers(ctx context.Context) {
 		{oe.ReplyShowSubject(env, platform), s.handleReplyShow},
 		{oe.MinimapShowSubject(env, platform), s.handleMinimapShow},
 		{oe.MinimapHideSubject(env, platform), s.handleMinimapHide},
+		{oe.GaugeShowSubject(env, platform), s.handleGaugeShow},
+		{oe.GaugeHideSubject(env, platform), s.handleGaugeHide},
+		{oe.WeatherShowSubject(env, platform), s.handleWeatherShow},
 		{oe.LocationUpdateSubject(env, platform), s.handleLocationUpdate},
 		{oe.RotatorConfigSubject(env, platform), s.handleRotatorConfig},
 	}
@@ -164,6 +167,7 @@ func (s *Server) handleGPSShow(_ *nats.Msg)         { s.GPS.Show("") }
 func (s *Server) handleGPSHide(_ *nats.Msg)         { s.GPS.Hide() }
 func (s *Server) handleMinimapShow(_ *nats.Msg)     { s.setMinimap(true, time.Now()) }
 func (s *Server) handleMinimapHide(_ *nats.Msg)     { s.setMinimap(false, time.Now()) }
+func (s *Server) handleWeatherShow(_ *nats.Msg)     { s.showWeatherUntil(time.Now().Add(weatherShowFor)) }
 
 // handleLocationUpdate caches the currently-playing clip's data as the values the
 // rotators' $variables resolve to, and plots its coordinate on the minimap.
@@ -194,7 +198,6 @@ func (s *Server) handleTimewarpShow(m *nats.Msg) {
 	var ev oe.TimewarpShow
 	if err := json.Unmarshal(m.Data, &ev); err != nil {
 		slog.Error("nats: decode timewarp.show", "err", err, "subject", m.Subject)
-		return
 	}
 	s.timewarpNoBackground.Store(ev.NoBackground)
 	s.Timewarp.ShowFor(ev.Username, timewarpDuration)

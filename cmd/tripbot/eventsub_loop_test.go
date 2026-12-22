@@ -93,7 +93,7 @@ func TestRunEventSubLoop_StopsOnContextCancel(t *testing.T) {
 	}, time.Hour, time.Hour)
 
 	if attempts != 0 {
-		t.Errorf("attempts = %d, want 0 — an already-cancelled context must not dial", attempts)
+		t.Errorf("attempts = %d, want 0 — an already-canceled context must not dial", attempts)
 	}
 }
 

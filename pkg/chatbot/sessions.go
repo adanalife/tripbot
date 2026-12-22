@@ -58,6 +58,9 @@ type Sessions interface {
 	// followers always, everyone else once a day. Mutates u's last-command
 	// timestamp when it grants.
 	HasCommandAvailable(ctx context.Context, u *users.User) bool
+	// SetLastLocationTime starts u's !guess cooldown after a reveal
+	// (!location, !state), on u and on the live session entry.
+	SetLastLocationTime(u *users.User)
 	// GiveEveryoneMiles grants gift miles to every logged-in viewer.
 	GiveEveryoneMiles(gift float32)
 	// LoggedInCount is the number of viewers with a live session.
@@ -164,6 +167,14 @@ func (r realSessions) HasCommandAvailable(ctx context.Context, u *users.User) bo
 		return true
 	}
 	return r.s.HasCommandAvailable(ctx, u)
+}
+
+func (r realSessions) SetLastLocationTime(u *users.User) {
+	if r.s == nil {
+		u.SetLastLocationTime()
+		return
+	}
+	r.s.SetLastLocationTime(u)
 }
 
 func (r realSessions) GiveEveryoneMiles(gift float32) {

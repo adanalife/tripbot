@@ -186,8 +186,8 @@ func FindRandomByState(ctx context.Context, state string, live []string) (Video,
 }
 
 // nextDaytimeScanLimit caps how many upcoming clips FindNextDaytime pulls in
-// one query. A day of driving is a few hundred one-minute clips, so this is far
-// more than enough to reach the following morning even across multi-day gaps in
+// one query. A day of driving is at most a few hundred three-minute clips, so
+// this is far more than enough to reach the following morning even across multi-day gaps in
 // the trip, while bounding the scan for a chat command.
 const nextDaytimeScanLimit = 5000
 

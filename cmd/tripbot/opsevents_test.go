@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,4 +52,26 @@ func TestOnscreensVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A dirty schema is a migration that failed partway — the row has to say so,
+// and has to differ from the clean one so the dedup doesn't swallow the fix.
+func TestSchemaVersionLabel(t *testing.T) {
+	if got := schemaVersionLabel(76, false); got != "76" {
+		t.Errorf("clean label = %q, want 76", got)
+	}
+	if got := schemaVersionLabel(76, true); got != "76 dirty" {
+		t.Errorf("dirty label = %q, want 76 dirty", got)
+	}
+}
+
+// An unreadable schema version records nothing rather than a version 0 row.
+func TestRecordSchemaDeploy_UnreadableVersionRecordsNothing(t *testing.T) {
+	saved := readSchemaVersion
+	t.Cleanup(func() { readSchemaVersion = saved })
+	readSchemaVersion = func(context.Context) (int64, bool, error) {
+		return 0, false, errors.New("db unreachable")
+	}
+	// A nil config would panic inside events.Deploy; reaching it is the failure.
+	(&Tripbot{}).recordSchemaDeploy(context.Background())
 }

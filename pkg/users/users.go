@@ -210,7 +210,8 @@ func (s *Sessions) SetExcludeFromLeaderboard(ctx context.Context, username strin
 // SetStarred flips users.starred for a username, and SetNote replaces
 // users.note. Both write the column directly: save() never writes them, and
 // nothing reads them off a session, so there is no live copy to keep in step.
-// Return gorm.ErrRecordNotFound if the user doesn't exist in the DB.
+// A username with no row yet (a follower who has never chatted) gets one, with
+// no visits counted, so the owner can mark someone before they first speak.
 func (s *Sessions) SetStarred(ctx context.Context, username string, starred bool) error {
 	return s.setColumn(ctx, username, "starred", starred)
 }
@@ -221,6 +222,11 @@ func (s *Sessions) SetNote(ctx context.Context, username, note string) error {
 
 func (s *Sessions) setColumn(ctx context.Context, username, column string, value any) error {
 	user, err := Find(ctx, s.cfg.Platform, username)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Not create(): that counts a visit, and marking someone isn't one.
+		user = User{Username: username, Platform: s.cfg.Platform}
+		err = database.GormDB().WithContext(ctx).Create(&user).Error
+	}
 	if err != nil {
 		return err
 	}
@@ -435,6 +441,18 @@ func (u *User) HasGuessCommandAvailable(ctx context.Context, lastTimewarpTime ti
 
 func (u *User) SetLastLocationTime() {
 	u.lastLocation = time.Now()
+}
+
+// SetLastLocationTime starts u's !guess cooldown and keeps the live session
+// entry in step: the command path runs on a per-message copy, so a write to u
+// alone is gone by the viewer's next message.
+func (s *Sessions) SetLastLocationTime(u *User) {
+	u.SetLastLocationTime()
+	s.mu.Lock()
+	if live, ok := s.loggedIn[u.Username]; ok {
+		live.lastLocation = u.lastLocation
+	}
+	s.mu.Unlock()
 }
 
 // create() inserts the DB record and reads it back, so the returned User
