@@ -152,6 +152,9 @@
           "broadcaster_type": {
             "type": "string"
           },
+          "avatar_url": {
+            "type": "string"
+          },
           "miles": {
             "type": "number"
           },
