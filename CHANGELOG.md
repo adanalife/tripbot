@@ -9,6 +9,21 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.29.0] — 2026-12-22
+
+### Onscreens
+
+- One page, `/onscreens/render/hud`, carries every overlay at its place on the canvas, so OBS can load a single full-screen browser source instead of one per overlay. ([#1925](https://github.com/adanalife/tripbot/pull/1925))
+- Opening an overlay page with `?preview` in a browser outlines every box, shows hidden ones, and lets you drag and resize them, reading out the position to copy back into the layout. ([#1925](https://github.com/adanalife/tripbot/pull/1925))
+
+### Console / API
+
+- The follow event carries the follower's avatar as `avatar_url`, for the follow push to show. ([#1927](https://github.com/adanalife/tripbot/pull/1927))
+
+### CI / Tooling
+
+- The weekly spell-check no longer fails on a test variable name. ([#1926](https://github.com/adanalife/tripbot/pull/1926))
+
 ## [v6.28.1] — 2026-12-20
 
 ### Fixes

@@ -71,7 +71,7 @@ spec:
             - secretRef:
                 name: tripbot-discord-bot-token
                 optional: true
-          image: adanalife/tripbot:6.28.1
+          image: adanalife/tripbot:6.29.0
           imagePullPolicy: IfNotPresent
           livenessProbe:
             httpGet:
@@ -122,7 +122,7 @@ spec:
                 name: tripbot-tiktok-config
             - secretRef:
                 name: tripbot-database-creds
-          image: adanalife/tripbot-migrate:6.28.1
+          image: adanalife/tripbot-migrate:6.29.0
           imagePullPolicy: IfNotPresent
           name: migrate
           resources:
@@ -176,7 +176,7 @@ spec:
       containers:
         - args:
             - manifest
-            - adanalife/tripbot:6.28.1
+            - adanalife/tripbot:6.29.0
           image: gcr.io/go-containerregistry/crane:v0.21.7
           name: image-gate
           resources:
