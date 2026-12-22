@@ -492,6 +492,22 @@ func TestHelloCmd_IgnoresMessageWithParams(t *testing.T) {
 	}
 }
 
+func TestHelloCmd_StaysQuietForTheBroadcaster(t *testing.T) {
+	app := newTestApp(video.Video{})
+	prevHello := lastHelloTime
+	lastHelloTime = time.Time{} // not rate limited
+	t.Cleanup(func() { lastHelloTime = prevHello })
+	out, _ := captureSay(t, app)
+
+	user := newTestUser("adanalife_")
+	user.Broadcaster = true
+	app.helloCmd(context.Background(), user, nil)
+
+	if out() != "" {
+		t.Errorf("expected silence for the broadcaster's greeting, got %q", out())
+	}
+}
+
 // --- kilometresCmd ---
 
 func TestKilometresCmd_ConvertsCorrectly(t *testing.T) {
