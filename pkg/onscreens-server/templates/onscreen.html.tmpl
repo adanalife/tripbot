@@ -183,6 +183,11 @@
     position: fixed; left: 50%; top: 8px; padding: 2px 8px; z-index: 1;
     font: 14px/1.4 Menlo, monospace; color: #000; background: #ffd400;
   }
+  #edits {
+    position: fixed; left: 50%; top: 36px; margin: 0; padding: 4px 8px; z-index: 1; cursor: copy;
+    font: 13px/1.4 Menlo, monospace; color: #ffd400; background: rgba(0,0,0,0.85);
+  }
+  #edits:empty { display: none; }
 </style>
 </head>
 <body>
@@ -322,8 +327,10 @@
   }
 
   // ?preview is for opening the page in a browser to judge and adjust layout:
-  // drag a box to move it, pull its corner to resize it, and the readout names
-  // the box's canvas position to copy into hudLayout. ?preview=<image url>
+  // drag a box to move it, pull its corner to resize it, or nudge the last one
+  // touched with the arrow keys (Shift for 10px). The readout names the box's
+  // canvas position, and the panel under it lists every changed box in
+  // hudLayout's own spelling; click it to copy. ?preview=<image url>
   // puts a dashcam still behind it. Fonts and colors are each overlay's
   // #osc-<slug> rule, editable live in the browser's inspector.
   var preview = new URLSearchParams(location.search).get('preview');
@@ -332,11 +339,22 @@
     if (preview) document.body.style.backgroundImage = 'url(' + JSON.stringify(preview) + ')';
     var readout = document.body.appendChild(document.createElement('div'));
     readout.id = 'readout';
-    readout.textContent = 'drag a box to move it, pull its corner to resize';
-    var held = null, dx = 0, dy = 0;
+    readout.textContent = 'drag a box to move it, pull its corner to resize, arrows nudge';
+    var edits = document.body.appendChild(document.createElement('pre'));
+    edits.id = 'edits';
+    edits.title = 'click to copy';
+    edits.addEventListener('click', function () { navigator.clipboard.writeText(edits.textContent); });
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('.osc'));
+    var held = null, picked = null, dx = 0, dy = 0;
+    function spell(box) {
+      return 'X: ' + box.offsetLeft + ', Y: ' + box.offsetTop + ', W: ' + box.offsetWidth + ', H: ' + box.offsetHeight;
+    }
+    boxes.forEach(function (box) { box.dataset.was = spell(box); });
     function report(box) {
-      readout.textContent = box.dataset.name + '  X: ' + box.offsetLeft + ', Y: ' + box.offsetTop +
-        ', W: ' + box.offsetWidth + ', H: ' + box.offsetHeight;
+      picked = box;
+      readout.textContent = box.dataset.name + '  ' + spell(box);
+      edits.textContent = boxes.filter(function (b) { return spell(b) !== b.dataset.was; })
+        .map(function (b) { return b.dataset.name + ': ' + spell(b) + ','; }).join('\n');
     }
     document.addEventListener('pointerdown', function (e) {
       var box = e.target.closest('.osc');
@@ -357,6 +375,15 @@
       var box = held || e.target.closest('.osc');
       if (box) report(box);
       held = null;
+    });
+    document.addEventListener('keydown', function (e) {
+      var step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!step || !picked) return;
+      var n = e.shiftKey ? 10 : 1;
+      picked.style.left = (picked.offsetLeft + step[0] * n) + 'px';
+      picked.style.top = (picked.offsetTop + step[1] * n) + 'px';
+      report(picked);
+      e.preventDefault();
     });
   }
 
