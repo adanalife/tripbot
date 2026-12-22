@@ -110,16 +110,16 @@ func TestNoNamesOnScreen_CoversEveryNamedBoard(t *testing.T) {
 	for name, show := range boards {
 		for _, on := range []bool{true, false} {
 			app := newTestApp(newTestVideo("", 0, 0, time.Time{}))
-			ons := &recordingOnscreens{}
-			app.Onscreens = ons
+			overlay := &recordingOnscreens{}
+			app.Onscreens = overlay
 			app.Flags = &recordingFlags{Set: map[string]bool{noNamesFlagKey: on}}
 			app.Sessions = &recordingSessions{Leaderboard: rows}
 			app.Scoreboards = &recordingScoreboards{Month: "July", Miles: rows, Guesses: rows, LastMiles: rows, LastGuesses: rows}
 
 			show(app)
 
-			if want := map[bool]int{true: 0, false: 1}[on]; len(ons.Calls) != want {
-				t.Errorf("%s, no-names %v: overlay = %v, want %d call(s)", name, on, ons.Calls, want)
+			if want := map[bool]int{true: 0, false: 1}[on]; len(overlay.Calls) != want {
+				t.Errorf("%s, no-names %v: overlay = %v, want %d call(s)", name, on, overlay.Calls, want)
 			}
 		}
 	}

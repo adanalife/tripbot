@@ -51,6 +51,7 @@ func (a *App) AnnounceNewFollower(username string) {
 	if p, ok := a.Twitch.Profile(login); ok {
 		ev.Followers = &p.Followers
 		ev.BroadcasterType = p.BroadcasterType
+		ev.AvatarURL = p.ProfileImageURL
 		if !p.CreatedAt.IsZero() {
 			ev.AccountCreatedAt = p.CreatedAt.UTC().Format(time.RFC3339)
 		}

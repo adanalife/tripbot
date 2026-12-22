@@ -323,12 +323,13 @@ func (c *Client) ListFollowers(ctx context.Context) ([]Follower, error) {
 }
 
 // UserProfile is what the platform says in public about one user: the size of
-// their own audience, the account's age, and its creator tier ("affiliate" /
-// "partner", empty for an ordinary account).
+// their own audience, the account's age, its creator tier ("affiliate" /
+// "partner", empty for an ordinary account), and its avatar.
 type UserProfile struct {
 	Followers       int       `json:"followers"`
 	CreatedAt       time.Time `json:"created_at"`
 	BroadcasterType string    `json:"broadcaster_type"`
+	ProfileImageURL string    `json:"profile_image_url"`
 }
 
 // UserProfile reads login's public profile (GET /v1/users/{login}/profile). A

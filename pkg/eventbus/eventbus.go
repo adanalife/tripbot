@@ -694,6 +694,7 @@ type SubscriberEvent struct {
 	Followers        *int    `json:"followers,omitempty"`
 	AccountCreatedAt string  `json:"account_created_at,omitempty"` // RFC 3339; when the actor's account was made (follow)
 	BroadcasterType  string  `json:"broadcaster_type,omitempty"`   // "affiliate" | "partner"; empty for an ordinary account (follow)
+	AvatarURL        string  `json:"avatar_url,omitempty"`         // the actor's profile picture (follow)
 	Miles            float32 `json:"miles,omitempty"`              // the actor's lifetime miles on this channel (follow)
 	Guesses          int64   `json:"guesses,omitempty"`            // answerable state guesses the actor has made (follow)
 	GuessesCorrect   int64   `json:"guesses_correct,omitempty"`    // how many of Guesses were right (follow)
