@@ -14,6 +14,19 @@ type Onscreens interface {
 	HideMiddleText(ctx context.Context) error
 	ShowMiddleText(ctx context.Context, msg string) error
 	ShowTimewarp(ctx context.Context, username string, noBackground bool) error
+	ShowReply(ctx context.Context, username, msg string) error
+	ShowWeather(ctx context.Context) error
+}
+
+// showNamedBoard puts a leaderboard of viewer names on the overlay unless the
+// no-names switch is on; the command's chat reply lists the board either way.
+// The guessr board commands skip it: their rows are wordlist aliases, not
+// chosen names. The rotation goes through it whole, guessr picks included.
+func (a *App) showNamedBoard(ctx context.Context, title string, rows [][]string) {
+	if a.emergency(ctx, noNamesFlagKey) {
+		return
+	}
+	a.Onscreens.ShowLeaderboard(ctx, title, rows)
 }
 
 // realOnscreens delegates to a constructed *onscreensClient.Client. The
@@ -37,4 +50,10 @@ func (r realOnscreens) ShowMiddleText(ctx context.Context, msg string) error {
 }
 func (r realOnscreens) ShowTimewarp(ctx context.Context, username string, noBackground bool) error {
 	return r.c.ShowTimewarp(ctx, username, noBackground)
+}
+func (r realOnscreens) ShowReply(ctx context.Context, username, msg string) error {
+	return r.c.ShowReply(ctx, username, msg)
+}
+func (r realOnscreens) ShowWeather(ctx context.Context) error {
+	return r.c.ShowWeather(ctx)
 }

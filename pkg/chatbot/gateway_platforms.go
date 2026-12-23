@@ -21,9 +21,10 @@ import (
 //     live video), so tripbot holds no platform token and binds no chat ID.
 //   - tiktok, instagram — the platform has no way to post. TikTok's webcast
 //     protocol is observe-only, and Instagram's Graph API can read live
-//     comments but not create them. Say drops the message; viewers still see
-//     command effects through playout/onscreens, and consoleMirror keeps the
-//     would-be reply visible in the admin console.
+//     comments but not create them. Say drops the message; viewers see
+//     command effects through playout/onscreens and command answers on the
+//     reply overlay, and consoleMirror keeps every send visible in the admin
+//     console.
 //
 // Inbound is uniform across all of them — NewGatewayChatPoller against the same
 // gateway — so it lives in gateway_chat.go rather than here.
@@ -72,7 +73,8 @@ func (g gatewayChat) send(msg, parentID string) {
 }
 
 // noOutboundChat is the ChatClient for a platform tripbot can read but not
-// write. Say drops with a debug line.
+// write. Say drops with a debug line; App.Reply puts command answers on the
+// reply overlay instead (repliesOnScreen).
 type noOutboundChat struct {
 	platform string
 }
@@ -86,12 +88,16 @@ func (c noOutboundChat) Reply(_, msg string) { c.Say(msg) }
 // connectViaGateway installs inner as the App's outbound chat client behind the
 // console mirror and warms the process-wide geocoder. There is no connection to
 // fail: the gateway holds the credential, and inbound runs as a separate poller.
-func (a *App) connectViaGateway(inner ChatClient) {
+//
+// A sendLimit above zero puts a sendQueue in front, pacing sends to that many
+// per sendWindow. The queue sits outside the mirror, so the console and the chat
+// log show a line when it is sent and never show one that was shed.
+func (a *App) connectViaGateway(inner ChatClient, sendLimit int) {
 	Uptime = time.Now()
 
 	geo.SetDefault(geo.New(a.Cfg.GoogleMapsAPIKey))
 
-	a.Chat = consoleMirror{
+	mirror := consoleMirror{
 		inner:       inner,
 		env:         a.Cfg.Environment,
 		channel:     a.Cfg.ChannelName,
@@ -99,6 +105,12 @@ func (a *App) connectViaGateway(inner ChatClient) {
 		botUsername: a.Cfg.BotUsername,
 		stamp:       a.stampAiring,
 		record:      func(line eventbus.ChatMessage) { a.recordChat(context.Background(), line) },
+	}
+	a.Chat = mirror
+	if sendLimit > 0 {
+		q := newSendQueue(mirror, a.Cfg.Platform, sendLimit)
+		go q.run(context.Background())
+		a.Chat = q
 	}
 }
 
@@ -116,7 +128,7 @@ func (a *App) ConnectTwitchViaGateway() {
 		platform:    platformTwitch,
 		identity:    gateway.IdentityBot,
 		keepActions: true,
-	})
+	}, twitchSendLimit)
 }
 
 // ConnectYouTubeViaGateway wires a youtube instance (YOUTUBE_API_URL set).
@@ -125,7 +137,7 @@ func (a *App) ConnectYouTubeViaGateway() {
 	a.connectViaGateway(gatewayChat{
 		client:   gateway.New(a.Cfg.YouTubeAPIURL),
 		platform: platformYouTube,
-	})
+	}, defaultSendLimit)
 }
 
 // ConnectFacebookViaGateway wires a facebook instance (FACEBOOK_API_URL set).
@@ -135,17 +147,19 @@ func (a *App) ConnectFacebookViaGateway() {
 	a.connectViaGateway(gatewayChat{
 		client:   gateway.New(a.Cfg.FacebookAPIURL),
 		platform: platformFacebook,
-	})
+	}, defaultSendLimit)
 }
 
 // ConnectTikTokViaGateway wires a tiktok instance (TIKTOK_API_URL set).
 // Inbound only — TikTok has no chat-post API.
 func (a *App) ConnectTikTokViaGateway() {
-	a.connectViaGateway(noOutboundChat{platform: platformTikTok})
+	a.repliesOnScreen = true
+	a.connectViaGateway(noOutboundChat{platform: platformTikTok}, 0)
 }
 
 // ConnectInstagramViaGateway wires an instagram instance (INSTAGRAM_API_URL
 // set). Inbound only — the Graph API cannot create live comments.
 func (a *App) ConnectInstagramViaGateway() {
-	a.connectViaGateway(noOutboundChat{platform: platformInstagram})
+	a.repliesOnScreen = true
+	a.connectViaGateway(noOutboundChat{platform: platformInstagram}, 0)
 }

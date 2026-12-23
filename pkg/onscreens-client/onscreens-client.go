@@ -84,6 +84,16 @@ func (c *Client) ShowTimewarp(ctx context.Context, username string, noBackground
 	return nil
 }
 
+// ShowReply puts a command's answer to username on the reply overlay.
+func (c *Client) ShowReply(ctx context.Context, username, msg string) error {
+	c.publish(ctx, oe.ReplyShowSubject(c.env, c.platform), oe.ReplyShow{
+		Envelope: oe.NewEnvelope(),
+		Username: username,
+		Msg:      msg,
+	})
+	return nil
+}
+
 // UpdateLocation publishes what's known about the currently-playing clip —
 // location, state, date, conditions, sunset — for the rotators to resolve their
 // $variables from (see oe.LocationData). The envelope is stamped here so callers
@@ -132,6 +142,12 @@ func (c *Client) ShowGPSImage(ctx context.Context, dur time.Duration) error {
 	// until HideGPSImage. The parameter is kept for symmetry with the other
 	// timed overlays.
 	c.publish(ctx, oe.GPSShowSubject(c.env, c.platform), oe.Command{Envelope: oe.NewEnvelope()})
+	return nil
+}
+
+// ShowWeather puts the weather overlay up for one turn, outside its schedule.
+func (c *Client) ShowWeather(ctx context.Context) error {
+	c.publish(ctx, oe.WeatherShowSubject(c.env, c.platform), oe.Command{Envelope: oe.NewEnvelope()})
 	return nil
 }
 
