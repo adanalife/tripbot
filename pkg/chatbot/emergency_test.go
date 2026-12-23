@@ -244,3 +244,22 @@ func TestNoNamesOnScreenSwitch(t *testing.T) {
 		}
 	}
 }
+
+// Chat the bot answers without being addressed ("hi everyone" matches !hello's
+// bare alias) spends neither switch: a room greeting a raid leaves the whole
+// budget for commands, and a viewer's hello does not cool down their command.
+func TestRunCommand_BareWordChatSpendsNoBudgetOrCooldown(t *testing.T) {
+	app := newTestApp(video.Video{})
+	chat := &recordingChat{}
+	app.Chat, app.Events = chat, &recordingEvents{}
+	app.Flags = &recordingFlags{Set: map[string]bool{commandBudgetFlagKey: true, userCooldownFlagKey: true}}
+
+	for i := range channelBudget {
+		app.runCommand(context.Background(), newTestUser(fmt.Sprintf("greeter%d", i)), "hi everyone")
+	}
+	before := len(chat.Says)
+	app.runCommand(context.Background(), newTestUser("greeter0"), "!help")
+	if len(chat.Says) != before+1 {
+		t.Errorf("!help after %d greetings got %d replies, want 1", channelBudget, len(chat.Says)-before)
+	}
+}
