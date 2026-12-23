@@ -19,6 +19,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/gateway"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -38,11 +39,13 @@ type snapshot struct {
 
 func (snapshot) TableName() string { return "follower_snapshots" }
 
-// maxGone is the most unfollows one diff will believe. Losing more than a
-// fifth of the channel between two reads is far likelier a bad upstream read
-// (the wrong channel's token, a list cut short) than real churn, and believing
-// it would write an unfollow for most of the audience. The floor keeps a small
-// channel's ordinary churn under the cap.
+// maxGone is the most first-time unfollows one diff will believe. Losing more
+// than a fifth of the channel between two reads is far likelier a bad upstream
+// read (the wrong channel's token, a list cut short) than real churn, and
+// believing it would write an unfollow for most of the audience. A drop the
+// next read still shows is believed then, so a real mass unfollow is recorded
+// one interval late. The floor keeps a small channel's ordinary churn under
+// the cap.
 func maxGone(stored int) int {
 	return max(25, stored/5)
 }
@@ -80,14 +83,43 @@ func Diff(ctx context.Context, cfg *c.TripbotConfig, l Lister) error {
 		rows = append(rows, s)
 	}
 
-	var gone []snapshot
+	var newest time.Time
 	for _, s := range stored {
-		if !seen[s.UserID] {
-			gone = append(gone, s)
+		if s.SeenAt.After(newest) {
+			newest = s.SeenAt
 		}
 	}
-	if len(stored) > 0 && (len(rows) == 0 || len(gone) > maxGone(len(stored))) {
-		return fmt.Errorf("follower diff: %d of %d followers missing from one read, refusing to record them as unfollows", len(gone), len(stored))
+	// A stored row older than the newest was already missing from the read
+	// before this one; fresh counts the accounts missing for the first time.
+	var gone []snapshot
+	fresh := 0
+	for _, s := range stored {
+		if seen[s.UserID] {
+			continue
+		}
+		gone = append(gone, s)
+		if !s.SeenAt.Before(newest) {
+			fresh++
+		}
+	}
+	if len(stored) > 0 && (len(rows) == 0 || fresh > maxGone(len(stored))) {
+		// Stamping only the followers the snapshot already holds is what lets
+		// the next read tell a drop that is still there from a new one, and
+		// keeps strangers out of the snapshot if the read was another channel's.
+		known := make(map[string]bool, len(stored))
+		for _, s := range stored {
+			known[s.UserID] = true
+		}
+		still := make([]snapshot, 0, len(rows))
+		for _, r := range rows {
+			if known[r.UserID] {
+				still = append(still, r)
+			}
+		}
+		if err := save(db, still); err != nil {
+			return err
+		}
+		return fmt.Errorf("follower diff: %d of %d followers missing from one read, refusing to record them as unfollows unless the next read agrees", fresh, len(stored))
 	}
 
 	// Each unfollow is written before its snapshot row goes, so a failure
@@ -123,17 +155,25 @@ func Diff(ctx context.Context, cfg *c.TripbotConfig, l Lister) error {
 		}
 	}
 
-	// Upserting every current follower adds the new ones, carries renames and
-	// advances seen_at in one statement.
-	if len(rows) > 0 {
-		err := db.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "platform"}, {Name: "user_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"login", "followed_at", "seen_at"}),
-		}).CreateInBatches(rows, 500).Error
-		if err != nil {
-			return fmt.Errorf("save follower snapshot: %w", err)
-		}
+	if err := save(db, rows); err != nil {
+		return err
 	}
 	slog.InfoContext(ctx, "follower diff", "platform", cfg.Platform, "followers", len(rows), "unfollows", len(gone), "seeded", len(stored) == 0)
+	return nil
+}
+
+// save upserts rows into the snapshot: it adds new followers, carries renames
+// and advances seen_at in one statement.
+func save(db *gorm.DB, rows []snapshot) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	err := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "platform"}, {Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"login", "followed_at", "seen_at"}),
+	}).CreateInBatches(rows, 500).Error
+	if err != nil {
+		return fmt.Errorf("save follower snapshot: %w", err)
+	}
 	return nil
 }

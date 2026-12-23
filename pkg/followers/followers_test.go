@@ -229,6 +229,52 @@ func TestDiffRefusesAMassDrop(t *testing.T) {
 	}
 }
 
+// A mass drop the next read still shows is real: the second read records it.
+// A read that recovers, comes back empty again, or shares nobody with the
+// snapshot records nothing.
+func TestDiffBelievesAMassDropOnTheSecondRead(t *testing.T) {
+	ids := make([]string, 200)
+	for i := range ids {
+		ids[i] = string(rune('A'+i/26)) + string(rune('a'+i%26))
+	}
+	strangers := followers("s1", "s2", "s3")
+	for name, tc := range map[string]struct {
+		second, third []gateway.Follower
+		thirdRefused  bool
+		unfollows     int
+		rows          int64
+	}{
+		"still gone":  {second: followers(ids[:100]...), third: followers(ids[:100]...), unfollows: 100, rows: 100},
+		"recovered":   {second: followers(ids[:100]...), third: followers(ids...), rows: 200},
+		"empty twice": {thirdRefused: true, rows: 200},
+		"strangers":   {second: strangers, third: strangers, thirdRefused: true, rows: 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testdb.New(t)
+			cfg := &c.TripbotConfig{Platform: "twitch"}
+			l := &fakeLister{lists: [][]gateway.Follower{followers(ids...), tc.second, tc.third}}
+			ctx := context.Background()
+			if err := Diff(ctx, cfg, l); err != nil {
+				t.Fatal(err)
+			}
+			if err := Diff(ctx, cfg, l); err == nil {
+				t.Fatal("second Diff = nil; want a refusal")
+			}
+			if err := Diff(ctx, cfg, l); (err != nil) != tc.thirdRefused {
+				t.Fatalf("third Diff = %v; want refused = %v", err, tc.thirdRefused)
+			}
+			if got := unfollows(t, db); len(got) != tc.unfollows {
+				t.Errorf("recorded %d unfollows; want %d", len(got), tc.unfollows)
+			}
+			var n int64
+			db.Table("follower_snapshots").Count(&n)
+			if n != tc.rows {
+				t.Errorf("snapshot has %d rows; want %d", n, tc.rows)
+			}
+		})
+	}
+}
+
 func TestDiffSurfacesAListError(t *testing.T) {
 	want := errors.New("gateway down")
 	if err := Diff(context.Background(), &c.TripbotConfig{Platform: "twitch"}, &fakeLister{err: want}); !errors.Is(err, want) {
