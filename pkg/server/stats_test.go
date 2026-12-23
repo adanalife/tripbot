@@ -569,8 +569,8 @@ func seedSongRun(t *testing.T, db *gorm.DB, username, title, artist string, at t
 	}
 }
 
-// The song board ranks a day earlier over the same 90-day window: Colorado
-// Sunrise overtakes Big Wow today and Lost Highway is new today.
+// The song board ranks against the 90 days before its own: Colorado Sunrise
+// overtakes Big Wow this window and Lost Highway is new in it.
 func TestGatherSongStats_PrevRank(t *testing.T) {
 	db := testdb.New(t)
 	seedMilesUser(t, db, "song_alice", 0, false, false)
@@ -581,8 +581,10 @@ func TestGatherSongStats_PrevRank(t *testing.T) {
 			seedSongRun(t, db, "song_alice", title, "Fifty Horizons", at.Add(time.Duration(i)*time.Second))
 		}
 	}
-	ask("Big Wow", 2, yesterday)
-	ask("Colorado Sunrise", 1, yesterday)
+	for _, at := range []time.Time{now.Add(-100 * 24 * time.Hour), yesterday} {
+		ask("Big Wow", 2, at)
+		ask("Colorado Sunrise", 1, at)
+	}
 	ask("Colorado Sunrise", 3, today)
 	ask("Lost Highway", 1, today)
 

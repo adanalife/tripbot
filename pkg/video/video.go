@@ -223,7 +223,7 @@ func (p *Player) snapshot() (Video, time.Duration) {
 //
 // The stopwatch behind CurrentProgress starts when the cron *notices* a clip
 // change, and it only looks once a minute, so both the clip and the offset can
-// be that far behind — a kilometre and a half of driving at highway speed,
+// be that far behind — a kilometer and a half of driving at highway speed,
 // which is more than enough to undo the precision a per-moment coordinate
 // buys. playout reports its real file and position every five seconds, so that
 // is the answer whenever it's readable; the Player's own state is the fallback

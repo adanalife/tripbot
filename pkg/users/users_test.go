@@ -381,8 +381,17 @@ func TestSetStarredAndNote(t *testing.T) {
 	if len(got) != 1 || got[0].Username != "kiwi" || got[0].Note != "my sister" {
 		t.Errorf("Starred = %+v, want kiwi with her note", got)
 	}
-	if err := s.SetStarred(ctx, "ghost", true); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Errorf("unknown user: want gorm.ErrRecordNotFound, got %v", err)
+
+	// Someone who has only followed has no row; a note files one, with no visit.
+	if err := s.SetNote(ctx, "newfollower", "friend from school"); err != nil {
+		t.Fatalf("SetNote on an unseen user: %v", err)
+	}
+	ghost, err := Find(ctx, testConf.Platform, "newfollower")
+	if err != nil {
+		t.Fatalf("Find after SetNote: %v", err)
+	}
+	if ghost.Note != "friend from school" || ghost.NumVisits != 0 {
+		t.Errorf("unseen user = note %q, %d visits; want the note and 0 visits", ghost.Note, ghost.NumVisits)
 	}
 }
 

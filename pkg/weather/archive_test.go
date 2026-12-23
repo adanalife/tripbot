@@ -196,7 +196,7 @@ func TestHistorical_RequestsTheFilmedDateAndCoordinates(t *testing.T) {
 
 // A canceled context has to come back as an error rather than a blank
 // forecast, so a shutting-down chat handler doesn't render an empty overlay.
-func TestHistorical_CancelledContext(t *testing.T) {
+func TestHistorical_CanceledContext(t *testing.T) {
 	temps, codes := dayOfSamples(0)
 	serveJSON(t, http.StatusOK, hourlyJSON(t, temps, codes))
 
@@ -205,7 +205,7 @@ func TestHistorical_CancelledContext(t *testing.T) {
 
 	got, err := Archive{}.Historical(ctx, filmedAt, 39.5, -105.0)
 	if err == nil {
-		t.Fatalf("Historical = %q, want an error for a cancelled context", got)
+		t.Fatalf("Historical = %q, want an error for a canceled context", got)
 	}
 	if got != "" {
 		t.Errorf("Historical returned %q alongside an error, want an empty string", got)

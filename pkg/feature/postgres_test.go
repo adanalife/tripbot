@@ -119,9 +119,9 @@ func TestPostgresClient_RefreshFailureRetainsCache(t *testing.T) {
 		t.Fatal("initial load: flag should be enabled")
 	}
 
-	cancelled, cancel := context.WithCancel(ctx)
+	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := c.refresh(cancelled); err == nil {
+	if err := c.refresh(canceled); err == nil {
 		t.Error("expected refresh to surface the query error")
 	}
 	if !c.Bool(ctx, "test.report_to_discord", EvalContext{}) {

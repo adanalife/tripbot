@@ -2,6 +2,7 @@ package scoreboards
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -293,5 +294,33 @@ func TestSnapshotTopUsers(t *testing.T) {
 	}
 	if got := SnapshotTopUsers(ctx, testConf, "miles_2026_07", 10); len(got) != 0 {
 		t.Errorf("SnapshotTopUsers for an unfrozen month = %v, want nothing", got)
+	}
+}
+
+// AddToScores gives each user their own value and adds to what the board
+// already holds, across more users than one statement carries.
+func TestAddToScores_AccumulatesPerUser(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+
+	batch := make(map[int]float32, batchRows+1)
+	for i := range batchRows + 1 {
+		batch[createUser(t, db, fmt.Sprintf("viewer%d", i), testConf.Platform, false)] = float32(i)
+	}
+	for range 2 {
+		if err := AddToScores(ctx, testConf.Platform, "miles_2026_07", batch); err != nil {
+			t.Fatalf("AddToScores: %v", err)
+		}
+	}
+
+	for _, i := range []int{0, 1, batchRows} {
+		name := fmt.Sprintf("viewer%d", i)
+		got, err := GetScoreByName(ctx, testConf.Platform, name, "miles_2026_07")
+		if err != nil {
+			t.Fatalf("GetScoreByName: %v", err)
+		}
+		if got != float32(2*i) {
+			t.Errorf("%s: score = %v, want %v", name, got, 2*i)
+		}
 	}
 }

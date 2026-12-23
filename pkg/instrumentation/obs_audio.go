@@ -31,7 +31,7 @@ var (
 	obsBackgroundAudioPlaying = mustGauge("obs_background_audio_playing",
 		"1 when the platform's background-audio source's OBS media state is PLAYING, 0 when it is ended/stopped/errored/none.")
 	obsBackgroundAudioOnFallback = mustGauge("obs_background_audio_on_fallback",
-		"1 when the audio-fallback watchdog has swapped the platform's background bed to the local Car Hum file because the radio was unreachable, 0 when on the normal radio source.")
+		"1 when the platform is on the radio bed but its background-audio source is playing a local file instead of the station — the album fallback, or the car-hum drone when the album has no tracks — 0 when the station is on air or a local bed is the selection. OBS boots on an album track, so it also reads 1 from startup until the watchdog first reaches the station.")
 	radioReachable = mustGauge("radio_reachable",
 		"1 when the radio stream served stream bytes on the watchdog's last probe, 0 when it timed out or returned no data. Gates the swap back from the local fallback, so it is probed only while the radio bed is stranded on the fallback; outside that it holds its last probe result. Read it only where radio_reachable_fresh is 1.")
 	radioReachableFresh = mustGauge("radio_reachable_fresh",

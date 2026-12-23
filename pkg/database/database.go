@@ -55,18 +55,29 @@ func connectToDB() *sql.DB {
 		slog.Error("DB connection failed", "err", err)
 		return nil
 	}
-	// Keep enough idle connections to serve a console poll's parallel
-	// insights queries warm. Go's default of 2 makes each poll open fresh
-	// connections, and a slow connect then surfaces as a statement-timeout
-	// cancel. The idle timeout hands them back once polling stops.
-	db.SetMaxIdleConns(10)
-	db.SetConnMaxIdleTime(5 * time.Minute)
+	tunePool(db)
 	if _, err := otelsql.RegisterDBStatsMetrics(db,
 		otelsql.WithAttributes(semconv.DBSystemPostgreSQL),
 	); err != nil {
 		slog.Warn("could not register DB stats metrics", "err", err)
 	}
 	return db
+}
+
+// maxOpenConns bounds one process's share of the Postgres it shares with the
+// other platform's tripbot and both gateways (max_connections is 100). Past it
+// a query waits for a free connection instead of opening one more, which shows
+// as db_sql_connection_wait_total. A pod has peaked at 9 open connections.
+const maxOpenConns = 20
+
+func tunePool(db *sql.DB) {
+	db.SetMaxOpenConns(maxOpenConns)
+	// Keep enough idle connections to serve a console poll's parallel
+	// insights queries warm. Go's default of 2 makes each poll open fresh
+	// connections, and a slow connect then surfaces as a statement-timeout
+	// cancel. The idle timeout hands them back once polling stops.
+	db.SetMaxIdleConns(10)
+	db.SetConnMaxIdleTime(5 * time.Minute)
 }
 
 // connection blocks until a live *sql.DB is available, retrying every 5s —
@@ -187,4 +198,19 @@ func connStr() string {
 		RawQuery: "sslmode=disable&connect_timeout=5&statement_timeout=60000",
 	}
 	return u.String()
+}
+
+// SchemaVersion reads the migration the database is on from the single row
+// golang-migrate keeps in schema_migrations: the current version, and a dirty
+// flag set when a migration failed partway.
+func SchemaVersion(ctx context.Context) (version int64, dirty bool, err error) {
+	row := GormDB().WithContext(ctx).
+		Raw("SELECT version, dirty FROM schema_migrations LIMIT 1").Row()
+	if err := row.Err(); err != nil {
+		return 0, false, err
+	}
+	if err := row.Scan(&version, &dirty); err != nil {
+		return 0, false, err
+	}
+	return version, dirty, nil
 }
