@@ -32,7 +32,7 @@ func (a *App) airing() events.Airing {
 // The quiet-follows switch skips only the thank-you.
 func (a *App) AnnounceNewFollower(username string) {
 	if !a.emergency(context.Background(), quietFollowsFlagKey) {
-		a.Chat.Say(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
+		a.sayBackground(fmt.Sprintf("Thank you for the follow, @%s; type !commands in chat to see what you can do", username))
 		instrumentation.Announcements.Inc(a.Platform, "follow")
 	}
 	if err := a.Events.Follow(context.Background(), username, a.airing()); err != nil {
