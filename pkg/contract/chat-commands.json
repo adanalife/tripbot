@@ -121,6 +121,20 @@
       ]
     },
     {
+      "trigger": "!elevation",
+      "aliases": [
+        "!altitude"
+      ],
+      "requires_follow": true,
+      "platforms": [
+        "facebook",
+        "instagram",
+        "tiktok",
+        "twitch",
+        "youtube"
+      ]
+    },
+    {
       "trigger": "!facebook",
       "aliases": [
         "!fb"

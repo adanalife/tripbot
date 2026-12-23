@@ -353,6 +353,21 @@ func (a *App) weatherCmd(ctx context.Context, user *users.User, _ []string) {
 	a.Reply(ctx, desc)
 }
 
+func (a *App) elevationCmd(ctx context.Context, user *users.User, _ []string) {
+	slog.InfoContext(ctx, "ran !elevation", "username", user.Username)
+	s, ok := a.currentSpot(ctx)
+	if !ok {
+		return
+	}
+	meters, err := a.Weather.Elevation(ctx, s.at.Lat, s.at.Lng)
+	if err != nil {
+		slog.ErrorContext(ctx, "elevation lookup failed", "err", err)
+		a.Reply(ctx, "I couldn't fetch the elevation for this spot, sorry!")
+		return
+	}
+	a.Reply(ctx, fmt.Sprintf("We're %.0f feet (%.0f m) above sea level.", meters*3.28084, meters))
+}
+
 func (a *App) directionCmd(ctx context.Context, user *users.User, _ []string) {
 	slog.InfoContext(ctx, "ran !direction", "username", user.Username)
 
