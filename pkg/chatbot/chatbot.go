@@ -39,6 +39,10 @@ type App struct {
 	// zero value (false) keeps the normal per-platform command-filtered help,
 	// so directly-constructed test Apps are unaffected unless they opt in.
 	botless bool
+	// repliesOnScreen routes a command's answer to the reply overlay as well as
+	// to Chat. Set by the Connect* of a platform the bot can read but not post
+	// to, where the overlay is the only place a viewer can see the answer.
+	repliesOnScreen bool
 	// Onscreens drives the OBS browser-source overlays for chat-triggered
 	// effects (leaderboards, flags, middle-text). Tests inject a no-op fake.
 	Onscreens Onscreens
@@ -46,8 +50,9 @@ type App struct {
 	// inject a no-op fake; production uses the realPlayout adapter.
 	Playout Playout
 	// lastRaidFrom / lastRaidAt remember the most recent raid so RecordRaid can
-	// fold a quick repeat from the same channel into one thank-you. Only the
-	// EventSub goroutine touches them.
+	// fold a quick repeat from the same channel into one thank-you. raidMu
+	// guards them: EventSub runs each event's handler on its own goroutine.
+	raidMu       sync.Mutex
 	lastRaidFrom string
 	lastRaidAt   time.Time
 	// Video reads / refreshes the currently-playing dashcam video. Tests
@@ -112,6 +117,10 @@ type App struct {
 	// shares with the session cron; nil (tests, an instance with no sampling)
 	// leaves messages uncounted.
 	ChatCounter ChatCounter
+	// Ignores is the bot's ignore list: a sender on it is recorded and shown in
+	// the console but never reaches the command path. cmd/tripbot wires the
+	// platform's ignorelist.List once the DB is up; nil ignores no one.
+	Ignores IgnoreList
 
 	// commands is this App's command registry (built by buildRegistry);
 	// singleWordLookup / multiWordLookup index it by trigger + alias for
@@ -141,21 +150,43 @@ type App struct {
 	// inside reportCooldown can't spam Discord and Sentry.
 	reportedAtMu sync.Mutex
 	reportedAt   map[string]time.Time
-	// lastReveal is the most recent chat command that named the airing
-	// location (!location, !state), so a guess on the same clip is stamped
-	// with who gave the answer away and how long before. Channel-wide, unlike
-	// the per-viewer guess cooldown: the piggyback on someone else's answer
-	// is the thing being measured.
+	// reportWindowStart opens the current channel-wide report alert window,
+	// reportAlertsSent counts the alerts that have gone out in it, and
+	// reportsHeld the reports held back since the last alert; all guarded by
+	// reportedAtMu.
+	reportWindowStart time.Time
+	reportAlertsSent  int
+	reportsHeld       int
+	// lastFind is when the last !find search ran, channel-wide.
+	lastFindMu sync.Mutex
+	lastFind   time.Time
+	// finds tracks the !find searches running off the chat loop.
+	finds sync.WaitGroup
+	// lastReveal is the most recent chat command that named where the van is
+	// (!location, !state, or a !jump to a named state), so a guess at that
+	// state soon after is stamped with who gave the answer away and how long
+	// before.
+	// Channel-wide, unlike the per-viewer guess cooldown: the piggyback on
+	// someone else's answer is the thing being measured.
 	lastRevealMu sync.Mutex
 	lastReveal   reveal
+
+	// flood holds the limiter state for the emergency rate-limit switches.
+	flood floodGuard
 }
 
-// reveal is one answer-naming command: who, which, when, and on which clip.
+// reveal is one answer-naming command: who, which, when, and the state it
+// named.
 type reveal struct {
-	by, command string
-	at          time.Time
-	videoID     int
+	by, command, state string
+	at                 time.Time
 }
+
+// revealWindow is how long a reveal keeps counting against guesses at the
+// state it named. Clips run three minutes and a drive stays in one state for
+// many of them, so the answer outlives the clip it was given on; past the
+// window, the same state back on screen is footage chat has to place afresh.
+const revealWindow = 10 * time.Minute
 
 // New constructs an App wired with the production (realX) dependency adapters,
 // with its command registry built and indexed. version is the build-time stamp
@@ -195,10 +226,39 @@ const subscriberMsg = "You must be a subscriber to run that command :)"
 // The %s is the trigger as the viewer typed it.
 const wrongPlatformMsg = "Sorry, %s doesn't work on this platform :("
 
-// followerGatingEnabled toggles the RequiresFollow access check in
-// checkAccess. Disabled for launch so first-time viewers aren't told to
-// follow before they can try commands. Flip back to true to re-enable.
-var followerGatingEnabled = false
+// Emergency switches for a chat flood, flipped from the admin console's flags
+// list. On means the measure is in force, so a missing row reads as normal
+// operation. They are channel-wide: evaluated with no per-user targeting.
+const (
+	// modsOnlyFlagKey drops every command from a non-mod without a reply or
+	// an event row.
+	modsOnlyFlagKey = "emergency.commands_mods_only"
+	// followerGateFlagKey turns on the RequiresFollow access check, which
+	// first-time viewers otherwise never meet.
+	followerGateFlagKey = "emergency.follower_gate"
+	// quietFollowsFlagKey records new follows without the chat thank-you.
+	quietFollowsFlagKey = "emergency.quiet_follows"
+	// userCooldownFlagKey lets each non-mod run one command per userCooldown.
+	userCooldownFlagKey = "emergency.user_cooldown"
+	// commandBudgetFlagKey caps non-mod commands at channelBudget per
+	// channelBudgetWindow.
+	commandBudgetFlagKey = "emergency.command_budget"
+	// noRepliesFlagKey runs non-mods' commands without answering them.
+	noRepliesFlagKey = "emergency.no_replies"
+	// skipChatLogFlagKey stops logging and storing ordinary chat lines.
+	skipChatLogFlagKey = "emergency.skip_chat_log"
+	// findOffFlagKey turns !find off for everyone but the broadcaster.
+	findOffFlagKey = "emergency.find_off"
+	// noNamesFlagKey keeps viewer names off the overlay: the timewarp credit
+	// is blanked, the miles and guess leaderboards stay in chat only, and the
+	// leaderboard rotation pauses.
+	noNamesFlagKey = "emergency.no_names_on_screen"
+)
+
+// emergency reads one of the emergency switches.
+func (a *App) emergency(ctx context.Context, key string) bool {
+	return a.Flags.Bool(ctx, key, feature.EvalContext{})
+}
 
 // Chatter is designed to post a randomized message on a timer.
 // Right now it just posts random "help messages."
@@ -207,7 +267,7 @@ var followerGatingEnabled = false
 func (a *App) Chatter(_ context.Context) {
 	// the "/me " twitch emote prefix adds some color on Twitch; gatewayYouTubeChat.Say
 	// strips it (it would render as literal text on YouTube).
-	a.Chat.Say("/me " + a.help())
+	a.sayBackground("/me " + a.help())
 }
 
 // help returns the next rotating help message for this App's platform and

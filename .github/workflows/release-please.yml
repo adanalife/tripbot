@@ -9,10 +9,16 @@ name: release-please
 #
 # Merging the release PR creates the vX.Y.Z tag + GitHub Release, and the tag
 # fires release.yml on its own.
+#
+# workflow_dispatch is the escape hatch for a stale release branch:
+# release-please only rebuilds the PR when a *releasable* commit lands, so a
+# run of chore-only merges leaves the branch on an old base. Dispatching
+# rebases it off current main.
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read

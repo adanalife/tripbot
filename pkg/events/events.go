@@ -89,22 +89,73 @@ func Login(ctx context.Context, cfg *c.TripbotConfig, user string, sessionID uui
 	return record(ctx, cfg, e)
 }
 
-// Logout records a session-end event. extraMiles is the session's
-// unreconstructable bonus (sub-grants + 5% bonus); pass nil to write NULL
-// when it's zero. airing is the footage the viewer left on — the other half
-// of the per-clip join/leave churn the login row opens.
-func Logout(ctx context.Context, cfg *c.TripbotConfig, user string, sessionID uuid.UUID, extraMiles *float64, airing Airing) error {
-	e := Event{Username: user, Event: "logout", SessionID: sessionID, ExtraMilesEarned: extraMiles}
-	airing.apply(&e)
-	return record(ctx, cfg, e)
+// batchRows bounds one multi-row INSERT, keeping a 20,000-viewer tick well
+// under Postgres' 65,535-parameter limit.
+const batchRows = 1000
+
+// recordAll writes many event rows in a fixed number of statements, with the
+// same guard, platform stamp and metric as record. A failed batch leaves the
+// rows of the batches before it written.
+func recordAll(ctx context.Context, cfg *c.TripbotConfig, es []Event) error {
+	if cfg.ReadOnly {
+		return terrors.ErrReadOnly
+	}
+	if len(es) == 0 {
+		return nil
+	}
+	for i := range es {
+		es[i].Platform = cfg.Platform
+	}
+	if err := database.GormDB().WithContext(ctx).CreateInBatches(&es, batchRows).Error; err != nil {
+		return err
+	}
+	for _, e := range es {
+		instrumentation.Events.Inc(e.Event, e.Platform)
+	}
+	return nil
+}
+
+// Session is one viewer's side of a batched login or logout.
+type Session struct {
+	Username  string
+	SessionID uuid.UUID
+	// ExtraMiles is Logout's extraMiles; unused by Logins.
+	ExtraMiles *float64
+}
+
+// Logins is Login for everyone a reconcile tick found arriving, written
+// together: they all arrived on the same footage.
+func Logins(ctx context.Context, cfg *c.TripbotConfig, sessions []Session, airing Airing) error {
+	return recordAll(ctx, cfg, sessionEvents("login", sessions, airing))
+}
+
+// Logouts is Logout for many viewers leaving at once.
+func Logouts(ctx context.Context, cfg *c.TripbotConfig, sessions []Session, airing Airing) error {
+	return recordAll(ctx, cfg, sessionEvents("logout", sessions, airing))
+}
+
+func sessionEvents(kind string, sessions []Session, airing Airing) []Event {
+	es := make([]Event, len(sessions))
+	for i, sess := range sessions {
+		es[i] = Event{Username: sess.Username, Event: kind, SessionID: sess.SessionID}
+		if kind == "logout" {
+			es[i].ExtraMilesEarned = sess.ExtraMiles
+		}
+		airing.apply(&es[i])
+	}
+	return es
 }
 
 // Subscribe records that a viewer's subscription began (Twitch
 // channel.subscribe — initial subs and gift-sub recipients). Paired with
 // Unsubscribe it bounds a viewer's subscribed interval, which is what the 5%
-// miles bonus keys off. No session_id: this isn't a login/logout.
-func Subscribe(ctx context.Context, cfg *c.TripbotConfig, user string) error {
-	return record(ctx, cfg, Event{Username: user, Event: "subscribe"})
+// miles bonus keys off. No session_id: this isn't a login/logout. airing is
+// the footage on screen when the notice arrived, which is what pairs a sub
+// against the clip that earned it.
+func Subscribe(ctx context.Context, cfg *c.TripbotConfig, user string, airing Airing) error {
+	e := Event{Username: user, Event: "subscribe"}
+	airing.apply(&e)
+	return record(ctx, cfg, e)
 }
 
 // Unsubscribe records that a viewer's subscription ended (Twitch
@@ -117,9 +168,58 @@ func Unsubscribe(ctx context.Context, cfg *c.TripbotConfig, user string) error {
 // Follow records that a viewer followed the channel (Twitch channel.follow).
 // The durable record behind "followers gained": the EventSub notice otherwise
 // only produces a chat shout, so an unwritten follow is unrecoverable. Count
-// with DISTINCT username — refollow churn fires the notice again.
-func Follow(ctx context.Context, cfg *c.TripbotConfig, user string) error {
-	return record(ctx, cfg, Event{Username: user, Event: "follow"})
+// with DISTINCT username — refollow churn fires the notice again. airing is
+// the footage on screen when the notice arrived, which is what pairs a follow
+// against the clip that earned it.
+func Follow(ctx context.Context, cfg *c.TripbotConfig, user string, airing Airing) error {
+	e := Event{Username: user, Event: "follow"}
+	airing.apply(&e)
+	return record(ctx, cfg, e)
+}
+
+// diffFollowMeta is the meta payload of a follow the follower diff noticed.
+// FollowedAt is the platform's own subscription time; date_created is when the
+// diff saw it, up to one diff interval later.
+type diffFollowMeta struct {
+	UserID     string     `json:"user_id"`
+	FollowedAt *time.Time `json:"followed_at,omitempty"`
+}
+
+// DiffFollow records a follow the follower diff (pkg/followers) noticed, for a
+// platform with no follow notice of its own (YouTube). Same `follow` event as
+// Follow, with the account id and the platform's follow time in meta. No
+// airing context: the diff sees a follow up to one interval after it happened,
+// so the clip on screen by then is not the one the viewer followed on.
+func DiffFollow(ctx context.Context, cfg *c.TripbotConfig, user, userID string, followedAt *time.Time) error {
+	payload, err := json.Marshal(diffFollowMeta{UserID: userID, FollowedAt: followedAt})
+	if err != nil {
+		return err
+	}
+	meta := string(payload)
+	return record(ctx, cfg, Event{Username: user, Event: "follow", Meta: &meta})
+}
+
+// unfollowMeta is an unfollow event's meta payload. LastSeen is the last
+// follower diff that still saw the account, so the unfollow happened between
+// it and the row's date_created.
+type unfollowMeta struct {
+	UserID     string     `json:"user_id"`
+	FollowedAt *time.Time `json:"followed_at,omitempty"`
+	LastSeen   time.Time  `json:"last_seen"`
+}
+
+// Unfollow records that an account stopped following the channel. No platform
+// emits an unfollow event, so this is written by the follower diff
+// (pkg/followers), and date_created is when the diff noticed, not when the
+// account left. An account the platform banned or deleted drops off the list
+// the same way and is recorded the same way.
+func Unfollow(ctx context.Context, cfg *c.TripbotConfig, user, userID string, followedAt *time.Time, lastSeen time.Time) error {
+	payload, err := json.Marshal(unfollowMeta{UserID: userID, FollowedAt: followedAt, LastSeen: lastSeen})
+	if err != nil {
+		return err
+	}
+	meta := string(payload)
+	return record(ctx, cfg, Event{Username: user, Event: "unfollow", Meta: &meta})
 }
 
 // Correction records a manual miles adjustment (delta, may be negative) as an

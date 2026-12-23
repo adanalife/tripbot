@@ -3,9 +3,11 @@ package scoreboards
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/adanalife/tripbot/pkg/database"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
+	"github.com/lib/pq"
 )
 
 // GetScoreByName returns the score value for a given username and scoreboard
@@ -56,5 +58,45 @@ func AddToScoreByName(ctx context.Context, platform, username, scoreboardName st
 		return err
 	}
 	instrumentation.ScoreboardWrites.Inc(scoreboardName)
+	return nil
+}
+
+// batchRows bounds one AddToScores statement.
+const batchRows = 1000
+
+// AddToScores is AddToScoreByName for many users at once, keyed by users.id:
+// one statement per batchRows users instead of one per user. A failed batch
+// leaves the batches before it applied.
+func AddToScores(ctx context.Context, platform, scoreboardName string, byUserID map[int]float32) error {
+	ids := make([]int64, 0, len(byUserID))
+	for id := range byUserID {
+		ids = append(ids, int64(id))
+	}
+	for chunk := range slices.Chunk(ids, batchRows) {
+		values := make([]float32, len(chunk))
+		for i, id := range chunk {
+			values[i] = byUserID[int(id)]
+		}
+		err := database.GormDB().WithContext(ctx).Exec(`
+			WITH scoreboard AS (
+				INSERT INTO scoreboards (name, platform) VALUES (?, ?)
+				ON CONFLICT (name, platform) DO UPDATE SET name = EXCLUDED.name
+				RETURNING id
+			)
+			INSERT INTO scores (user_id, scoreboard_id, value)
+			SELECT v.user_id, scoreboard.id, v.value
+			FROM unnest(?::int[], ?::real[]) AS v(user_id, value), scoreboard
+			ON CONFLICT (user_id, scoreboard_id)
+			DO UPDATE SET value = scores.value + EXCLUDED.value`,
+			scoreboardName, platform, pq.Int64Array(chunk), pq.Float32Array(values),
+		).Error
+		if err != nil {
+			slog.ErrorContext(ctx, "error adding to scores", "err", err)
+			return err
+		}
+		for range chunk {
+			instrumentation.ScoreboardWrites.Inc(scoreboardName)
+		}
+	}
 	return nil
 }

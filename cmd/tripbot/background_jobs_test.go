@@ -45,6 +45,7 @@ var twitchOnlyJobs = []string{
 	"users.PrintCurrentSession",
 	"twitch.GetSubscribers",
 	"twitch.GetFollowerCount",
+	"twitch.FollowerDiff",
 	"twitch.ReloadTokens",
 	"twitch.EmitAuthStatus",
 }
@@ -54,6 +55,7 @@ var twitchOnlyJobs = []string{
 // regardless of whether inbound chat is enabled.
 const (
 	youtubeDiscoveryJob  = "youtube.BroadcastDiscovery"
+	youtubeFollowerDiff  = "youtube.FollowerDiff"
 	facebookDiscoveryJob = "facebook.BroadcastDiscovery"
 )
 
@@ -169,7 +171,7 @@ func TestScheduleBackgroundJobs_PlatformGates(t *testing.T) {
 		{
 			name: "youtube with a gateway url",
 			cfg:  &c.TripbotConfig{Platform: "youtube", YouTubeAPIURL: "http://gateway-youtube:8080"},
-			want: append(slices.Clone(neutralJobs), youtubeDiscoveryJob),
+			want: append(slices.Clone(neutralJobs), youtubeDiscoveryJob, youtubeFollowerDiff),
 		},
 		{
 			name: "facebook without a gateway url",
@@ -192,7 +194,7 @@ func TestScheduleBackgroundJobs_PlatformGates(t *testing.T) {
 				YouTubeAPIURL:  "http://gateway-youtube:8080",
 				FacebookAPIURL: "http://gateway-facebook:8080",
 			},
-			want: append(slices.Clone(neutralJobs), youtubeDiscoveryJob, facebookDiscoveryJob),
+			want: append(slices.Clone(neutralJobs), youtubeDiscoveryJob, youtubeFollowerDiff, facebookDiscoveryJob),
 		},
 		{
 			name: "instagram",

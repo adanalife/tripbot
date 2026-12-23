@@ -43,7 +43,10 @@ func main() {
 	if printVersion(os.Args) {
 		return
 	}
-	slog.Info("onscreens-server starting", "version", version)
+	// --sample serves every overlay filled with sample content, for judging
+	// them in a browser.
+	sample := len(os.Args) > 1 && os.Args[1] == "--sample"
+	slog.Info("onscreens-server starting", "version", version, "sample", sample)
 
 	// Before bootstrap.Start, so there's no Sentry to report to yet — this is
 	// a plain exit with the reason on stderr.
@@ -51,6 +54,11 @@ func main() {
 	if err != nil {
 		slog.Error("could not load config", "err", err)
 		os.Exit(1)
+	}
+
+	if sample {
+		// No NATS, so live commands can't overwrite the sample content.
+		conf.NatsURL = ""
 	}
 
 	// ctx is canceled on SIGINT/SIGTERM; srv.Start returns when that
@@ -63,6 +71,10 @@ func main() {
 	// background loops) up front so the HTTP routes have everything to
 	// read by the time the listener accepts.
 	srv := onscreensServer.New(onscreensServer.Config{Version: version, Conf: conf})
+
+	if sample {
+		srv.ShowSample(ctx)
+	}
 
 	// Connect to NATS so Server.Start can attach subscribers. Optional —
 	// when NATS_URL is empty the conn is nil and the subscriber registration

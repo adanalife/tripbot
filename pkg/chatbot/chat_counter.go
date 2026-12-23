@@ -8,3 +8,9 @@ type ChatCounter interface {
 	// Add counts one inbound chat message.
 	Add()
 }
+
+// IgnoreList answers whether a sender is on the bot's ignore list, by platform
+// user id or display name.
+type IgnoreList interface {
+	Ignored(userID, username string) bool
+}

@@ -125,7 +125,7 @@ func newLeftRotator(cfg *c.OnscreensServerConfig, cfgCopy rot.Config) *rotator {
 // newRightRotator builds the right corner. No rare message — that easter egg is
 // the left corner's.
 //
-// This is the tighter corner of the two: its grey-box underlay is 369px against
+// This is the tighter corner of the two: its gray-box underlay is 369px against
 // the left's 564px (rot.BudgetFor), so its lines have to be shorter to avoid
 // shrinking to the font floor and wrapping to a second line.
 func newRightRotator(cfg *c.OnscreensServerConfig, cfgCopy rot.Config) *rotator {
@@ -222,8 +222,9 @@ func (r *rotator) siblingCommands() map[string]bool {
 //     commands at all;
 //   - a read-only platform (TikTok, Instagram) receives commands but the bot
 //     can't post a reply (neither has a chat-send API — the gateway
-//     webcast/poll is observe-only), so a command whose result is a chat line
-//     looks unanswered.
+//     webcast/poll is observe-only). The answer goes to the reply overlay,
+//     which is outside the graduated set, so on a production stream a command
+//     whose result is a chat line looks unanswered.
 //
 // Mirrors the chatbot's command gating (v1Commands + the read-only platforms).
 // Twitch and an inbound-on YouTube run the command-hint pool.

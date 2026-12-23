@@ -2,6 +2,7 @@ package video
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"reflect"
 	"testing"
@@ -147,6 +148,25 @@ func TestVelocityAt_DividesBySpeed(t *testing.T) {
 		}
 		if math.Abs(v.SpeedMPS-tc.wantMPS) > 0.2 {
 			t.Errorf("%s (speed %d): SpeedMPS = %.1f, want ≈ %.1f", tc.slug, tc.speed, v.SpeedMPS, tc.wantMPS)
+		}
+	}
+}
+
+// Inside ocrWindow a measured row beats a nearer interpolated one, whichever
+// way it was measured.
+func TestCoordAt_PrefersAMeasuredRowOfEitherSource(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	hi := 1.0
+
+	for i, source := range []string{"ocr", "gps"} {
+		vid := insertVideo(t, db, Video{Slug: fmt.Sprintf("2018_0514_22480%d_081", i), CoordConfidence: &hi})
+		if err := db.Exec(`INSERT INTO video_coords (video_id, ts_sec, source_ts_sec, lat, lng, source) VALUES
+			(?, 10, 10, 40.5, -110, 'interpolated'), (?, 11, 11, 41.5, -110, ?)`, vid.ID, vid.ID, source).Error; err != nil {
+			t.Fatalf("insert coords: %v", err)
+		}
+		if m, ok := CoordAt(ctx, vid, 10*time.Second); !ok || m.Lat != 41.5 {
+			t.Errorf("%s: CoordAt = %+v ok=%v, want the measured row at 41.5", source, m, ok)
 		}
 	}
 }
