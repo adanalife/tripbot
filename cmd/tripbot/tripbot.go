@@ -1386,7 +1386,11 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		// oauth_tokens rows this instance never holds.
 		return
 	}
-	t.addJob(61*time.Second, "users.UpdateSession", t.sessions.UpdateSession)
+	// A tick that outlasts its interval is skipped, not run beside the next:
+	// two reconciles at once both see the same arrivals as logged out and log
+	// each one in twice.
+	t.addJob(61*time.Second, "users.UpdateSession", t.sessions.UpdateSession,
+		gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	// Session miles are otherwise only written at logout, so anything that
 	// kills the process mid-session loses them all. Banking on a timer bounds
 	// that loss to one interval.
