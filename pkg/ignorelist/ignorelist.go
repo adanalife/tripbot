@@ -77,6 +77,28 @@ func (l *List) Load(ctx context.Context) error {
 	return nil
 }
 
+// KeepLoading retries Load every interval until one succeeds or ctx ends. It
+// is for a boot-time Load that failed: without it the bot would answer every
+// ignored viewer until its next restart.
+func (l *List) KeepLoading(ctx context.Context, every time.Duration) {
+	retry(ctx, every, l.Load)
+}
+
+func retry(ctx context.Context, every time.Duration, load func(context.Context) error) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if load(ctx) == nil {
+				return
+			}
+		}
+	}
+}
+
 // Ignored reports whether a sender is on the list, by id or by name — so an
 // id-keyed entry survives a rename, and a name-keyed one still catches a
 // sender whose platform reports an id.

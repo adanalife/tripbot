@@ -2,6 +2,7 @@ package ignorelist
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -234,4 +235,26 @@ func TestEntriesAreNewestFirst(t *testing.T) {
 	if want := []string{"a", "c", "b"}; !slices.Equal(got, want) {
 		t.Errorf("Entries() order = %v, want %v", got, want)
 	}
+}
+
+// retry stops at the first load that succeeds, and at a dead context.
+func TestRetryStopsOnSuccessOrADeadContext(t *testing.T) {
+	calls := 0
+	retry(t.Context(), time.Millisecond, func(context.Context) error {
+		calls++
+		if calls < 3 {
+			return errors.New("db down")
+		}
+		return nil
+	})
+	if calls != 3 {
+		t.Errorf("load ran %d times, want 3: two failures and the success", calls)
+	}
+
+	dead, cancel := context.WithCancel(t.Context())
+	cancel()
+	retry(dead, time.Hour, func(context.Context) error {
+		t.Error("load ran on a dead context")
+		return nil
+	})
 }

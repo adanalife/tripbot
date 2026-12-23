@@ -547,11 +547,18 @@ func (t *Tripbot) startRotatorEditing() {
 // startIgnoreList loads this platform's chat ignore list and hands the one
 // in-memory copy to both readers: the chatbot, which checks every inbound
 // message against it, and the console's /api/chat/ignores. A failed load is
-// logged and the list starts empty, so the console can still add to it.
+// logged and the list starts empty, so the console can still add to it, and
+// the load is retried each minute until the stored ignores are back in force.
 func (t *Tripbot) startIgnoreList(ctx context.Context) {
 	list := ignorelist.New(database.GormDB(), t.cfg.Platform)
 	if err := list.Load(ctx); err != nil {
-		slog.ErrorContext(ctx, "couldn't load the chat ignore list", "err", err)
+		slog.ErrorContext(ctx, "couldn't load the chat ignore list, retrying each minute", "err", err)
+		go func() {
+			list.KeepLoading(ctx, time.Minute)
+			if ctx.Err() == nil {
+				slog.InfoContext(ctx, "chat ignore list loaded on a retry")
+			}
+		}()
 	}
 	t.app.Ignores = list
 	t.srv.SetIgnores(list)
