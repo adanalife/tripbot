@@ -1,0 +1,1 @@
+Chat replies are sent from a queue instead of the loop that reads chat, paced to the platform's rate limit: a slow send no longer stalls every later message, and when the bot has more to say than the platform allows it drops the rotating chatter and follow thank-yous before a command's answer (counted in `tripbot_chat_sends_shed_total`).

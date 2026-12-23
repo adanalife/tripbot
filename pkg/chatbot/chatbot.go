@@ -267,7 +267,7 @@ func (a *App) emergency(ctx context.Context, key string) bool {
 func (a *App) Chatter(_ context.Context) {
 	// the "/me " twitch emote prefix adds some color on Twitch; gatewayYouTubeChat.Say
 	// strips it (it would render as literal text on YouTube).
-	a.Chat.Say("/me " + a.help())
+	a.sayBackground("/me " + a.help())
 }
 
 // help returns the next rotating help message for this App's platform and
