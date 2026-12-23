@@ -89,14 +89,61 @@ func Login(ctx context.Context, cfg *c.TripbotConfig, user string, sessionID uui
 	return record(ctx, cfg, e)
 }
 
-// Logout records a session-end event. extraMiles is the session's
-// unreconstructable bonus (sub-grants + 5% bonus); pass nil to write NULL
-// when it's zero. airing is the footage the viewer left on — the other half
-// of the per-clip join/leave churn the login row opens.
-func Logout(ctx context.Context, cfg *c.TripbotConfig, user string, sessionID uuid.UUID, extraMiles *float64, airing Airing) error {
-	e := Event{Username: user, Event: "logout", SessionID: sessionID, ExtraMilesEarned: extraMiles}
-	airing.apply(&e)
-	return record(ctx, cfg, e)
+// batchRows bounds one multi-row INSERT, keeping a 20,000-viewer tick well
+// under Postgres' 65,535-parameter limit.
+const batchRows = 1000
+
+// recordAll writes many event rows in a fixed number of statements, with the
+// same guard, platform stamp and metric as record. A failed batch leaves the
+// rows of the batches before it written.
+func recordAll(ctx context.Context, cfg *c.TripbotConfig, es []Event) error {
+	if cfg.ReadOnly {
+		return terrors.ErrReadOnly
+	}
+	if len(es) == 0 {
+		return nil
+	}
+	for i := range es {
+		es[i].Platform = cfg.Platform
+	}
+	if err := database.GormDB().WithContext(ctx).CreateInBatches(&es, batchRows).Error; err != nil {
+		return err
+	}
+	for _, e := range es {
+		instrumentation.Events.Inc(e.Event, e.Platform)
+	}
+	return nil
+}
+
+// Session is one viewer's side of a batched login or logout.
+type Session struct {
+	Username  string
+	SessionID uuid.UUID
+	// ExtraMiles is Logout's extraMiles; unused by Logins.
+	ExtraMiles *float64
+}
+
+// Logins is Login for everyone a reconcile tick found arriving, written
+// together: they all arrived on the same footage.
+func Logins(ctx context.Context, cfg *c.TripbotConfig, sessions []Session, airing Airing) error {
+	return recordAll(ctx, cfg, sessionEvents("login", sessions, airing))
+}
+
+// Logouts is Logout for many viewers leaving at once.
+func Logouts(ctx context.Context, cfg *c.TripbotConfig, sessions []Session, airing Airing) error {
+	return recordAll(ctx, cfg, sessionEvents("logout", sessions, airing))
+}
+
+func sessionEvents(kind string, sessions []Session, airing Airing) []Event {
+	es := make([]Event, len(sessions))
+	for i, sess := range sessions {
+		es[i] = Event{Username: sess.Username, Event: kind, SessionID: sess.SessionID}
+		if kind == "logout" {
+			es[i].ExtraMilesEarned = sess.ExtraMiles
+		}
+		airing.apply(&es[i])
+	}
+	return es
 }
 
 // Subscribe records that a viewer's subscription began (Twitch

@@ -49,7 +49,7 @@ var writers = []struct {
 		return Login(ctx, cfg, "someone", uuid.New(), Airing{})
 	}},
 	{"Logout", "logout", func(ctx context.Context, cfg *c.TripbotConfig) error {
-		return Logout(ctx, cfg, "someone", uuid.New(), nil, Airing{})
+		return Logouts(ctx, cfg, []Session{{Username: "someone", SessionID: uuid.New()}}, Airing{})
 	}},
 	{"Subscribe", "subscribe", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return Subscribe(ctx, cfg, "someone", Airing{})
@@ -172,7 +172,7 @@ func TestSessionWritersRecordAiring(t *testing.T) {
 			return Login(ctx, cfg, "someone", uuid.New(), Airing{VideoID: 42, TsSec: &ts})
 		}},
 		{"Logout", "logout", func(ctx context.Context, cfg *c.TripbotConfig) error {
-			return Logout(ctx, cfg, "someone", uuid.New(), nil, Airing{VideoID: 42, TsSec: &ts})
+			return Logouts(ctx, cfg, []Session{{Username: "someone", SessionID: uuid.New()}}, Airing{VideoID: 42, TsSec: &ts})
 		}},
 		{"Follow", "follow", func(ctx context.Context, cfg *c.TripbotConfig) error {
 			return Follow(ctx, cfg, "someone", Airing{VideoID: 42, TsSec: &ts})
