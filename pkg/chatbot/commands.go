@@ -616,38 +616,6 @@ func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
-	// don't let people guess if they already know the answer
-	if !user.HasGuessCommandAvailable(ctx, lastTimewarpTime()) {
-		prettyDur := durafmt.ParseShort(user.GuessCooldownRemaining())
-		msg = "I recently told you the answer! Try again in %s."
-		msg = fmt.Sprintf(msg, prettyDur)
-		a.Reply(ctx, msg)
-		// The cooldown is per-command state rather than a dispatcher gate, so
-		// this refusal has to be recorded from inside the handler. It's the one
-		// refusal a rollup can compare against a *successful* guess by the same
-		// viewer, which is what makes the guess history readable.
-		a.recordRefusal(ctx, events.CommandRefusal{
-			Username: user.Username,
-			Command:  "!guess",
-			Args:     strings.Join(params, " "),
-			Reason:   events.RefusedCooldown,
-		})
-		return
-	}
-
-	// A correct guess warps, so a crowd guessing every state could chain
-	// warps; the playback cooldown spaces them. Refusing before the answer is
-	// checked keeps a held-back correct guess from confirming the state to chat.
-	if a.warpCoolingDown(ctx, user) {
-		a.recordRefusal(ctx, events.CommandRefusal{
-			Username: user.Username,
-			Command:  "!guess",
-			Args:     strings.Join(params, " "),
-			Reason:   events.RefusedCooldown,
-		})
-		return
-	}
-
 	// get the arg from the command
 	guess := strings.Join(params, " ")
 
@@ -690,6 +658,40 @@ func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 	// against the viewer's !guessstats.
 	if !correct && helpers.StateToStateAbbrev(guess) == "" {
 		a.Reply(ctx, "That's not a state I know! Try something like: !guess CA")
+		return
+	}
+
+	// don't let people guess if they already know the answer. Both cooldowns
+	// sit below the not-a-state check so chatter the bare alias caught is
+	// neither refused nor recorded as a refusal.
+	if !user.HasGuessCommandAvailable(ctx, lastTimewarpTime()) {
+		prettyDur := durafmt.ParseShort(user.GuessCooldownRemaining())
+		msg = "I recently told you the answer! Try again in %s."
+		msg = fmt.Sprintf(msg, prettyDur)
+		a.Reply(ctx, msg)
+		// The cooldown is per-command state rather than a dispatcher gate, so
+		// this refusal has to be recorded from inside the handler. It's the one
+		// refusal a rollup can compare against a *successful* guess by the same
+		// viewer, which is what makes the guess history readable.
+		a.recordRefusal(ctx, events.CommandRefusal{
+			Username: user.Username,
+			Command:  "!guess",
+			Args:     strings.Join(params, " "),
+			Reason:   events.RefusedCooldown,
+		})
+		return
+	}
+
+	// A correct guess warps, so a crowd guessing every state could chain
+	// warps; the playback cooldown spaces them. Refusing right or wrong alike
+	// keeps a held-back correct guess from confirming the state to chat.
+	if a.warpCoolingDown(ctx, user) {
+		a.recordRefusal(ctx, events.CommandRefusal{
+			Username: user.Username,
+			Command:  "!guess",
+			Args:     strings.Join(params, " "),
+			Reason:   events.RefusedCooldown,
+		})
 		return
 	}
 
