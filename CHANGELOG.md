@@ -9,6 +9,34 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.30.0] — 2026-12-23
+
+### Chatbot
+
+- Tripbot stays quiet when the broadcaster posts a bare "hey" or "hello" in chat: those are aimed at a viewer, not the bot. ([#1933](https://github.com/adanalife/tripbot/pull/1933))
+- Chat replies are sent from a queue instead of the loop that reads chat, paced to the platform's rate limit: a slow send no longer stalls every later message, and when the bot has more to say than the platform allows it drops the rotating chatter and follow thank-yous before a command's answer (counted in `tripbot_chat_sends_shed_total`). ([#1937](https://github.com/adanalife/tripbot/pull/1937))
+
+### Onscreens
+
+- `task onscreens:sample` serves every overlay filled with sample content, for judging them in a browser with no bot or stream. ([#1929](https://github.com/adanalife/tripbot/pull/1929))
+- The HUD page's `?preview` lists every box you moved or resized as paste-ready `hudLayout` values (click to copy), and the arrow keys nudge the last box touched (Shift for 10px). ([#1931](https://github.com/adanalife/tripbot/pull/1931))
+
+### Fixes
+
+- A viewer-session reconcile that runs past its 61-second interval is no longer joined by the next one, which could log the same arriving viewers in twice. ([#1938](https://github.com/adanalife/tripbot/pull/1938))
+- tripbot's Postgres pool is bounded at 20 connections per process, so a busy chat waits for a connection instead of taking the database's last ones. ([#1939](https://github.com/adanalife/tripbot/pull/1939))
+- A reconcile tick logs arrivals in, logs departures out and checkpoints miles in a fixed number of statements per 1,000 viewers instead of three to five per viewer. On a local Postgres, 5,000 arrivals in one tick drop from 26 s to 0.2 s, 5,000 departures from 18 s to 0.25 s and a 5,000-viewer checkpoint from 11 s to 0.1 s, so a raid no longer outlasts the 61 s tick or a shutdown its grace period. ([#1940](https://github.com/adanalife/tripbot/pull/1940))
+
+### CI / Tooling
+
+- The release-please workflow can be run by hand, to rebase a stale release branch onto main. ([#1932](https://github.com/adanalife/tripbot/pull/1932))
+- A weekly `fuzz` workflow runs every `Fuzz*` target for a minute each, and `task fuzz` does the same locally. ([#1935](https://github.com/adanalife/tripbot/pull/1935))
+- A PR opened with labels no longer risks a canceled `gates / gates` run blocking its merge: label events run in their own concurrency group. ([#1936](https://github.com/adanalife/tripbot/pull/1936))
+
+### Cleanup
+
+- Four log lines that carried a viewer's name under `user` now use `username`, the key every other line uses, so one filter finds them all. ([#1934](https://github.com/adanalife/tripbot/pull/1934))
+
 ## [v6.29.0] — 2026-12-22
 
 ### Onscreens
