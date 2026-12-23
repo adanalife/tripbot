@@ -439,3 +439,37 @@ func TestFindCmd_ReturnsWhileTheSearchRuns(t *testing.T) {
 		t.Errorf("expected the search's verdict once it finished, got %q", got)
 	}
 }
+
+// warpDuringSearch is a search that takes long enough for another viewer's
+// jump to land before it returns.
+type warpDuringSearch struct{ recordingSearch }
+
+func (w *warpDuringSearch) Find(ctx context.Context, query string) ([]SearchHit, error) {
+	setLastTimewarpTime(time.Now())
+	return w.recordingSearch.Find(ctx, query)
+}
+
+// The warp cooldown is checked again when the search returns: a jump that
+// landed while it ran keeps its overlay, and the find tells the viewer to wait
+// instead of cutting the playhead a second time.
+func TestFindCmd_SkipsTheJumpWhenThePlayheadWarpedDuringTheSearch(t *testing.T) {
+	enablePlayback(t)
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Time{})
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+	search := &warpDuringSearch{recordingSearch{Hits: []SearchHit{{Slug: "2018_0514_224801_013", TsSec: 163.5, Distance: 0.21}}}}
+	app, recPlayout, recChat := newFindTestApp(t, search)
+
+	app.findCmd(context.Background(), newTestUser("viewer"), []string{"tunnel"})
+	app.finds.Wait()
+
+	if len(search.Queries) != 1 {
+		t.Fatalf("expected the search to run, got %v", search.Queries)
+	}
+	if len(recPlayout.Calls) != 0 {
+		t.Errorf("expected no jump over a fresh warp, got %v", recPlayout.Calls)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "Still warping") {
+		t.Errorf("expected the viewer told to wait, got %q", got)
+	}
+}
