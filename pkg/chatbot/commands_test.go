@@ -1540,6 +1540,34 @@ func TestMilesCmd_Self_WithMiles(t *testing.T) {
 	}
 }
 
+// A viewer on the month's board hears their place; a tie shares the higher
+// one, as the boards themselves print it.
+func TestMilesCmd_SaysPlaceOnTheMonthBoard(t *testing.T) {
+	board := [][]string{{"leader", "90.0"}, {"Viewer1", "8.0"}, {"tied", "8.0"}}
+	for name, want := range map[string]string{
+		"viewer1":  "That's #2 on this month's leaderboard!",
+		"tied":     "That's #2 on this month's leaderboard!",
+		"offboard": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := newTestApp(video.Video{})
+			app.Sessions = &recordingSessions{Miles: 50.0, MonthlyMiles: 8.0}
+			app.Scoreboards = &recordingScoreboards{Miles: board}
+			out, _ := captureSay(t, app)
+
+			app.milesCmd(context.Background(), &users.User{Username: name, Miles: 50.0}, nil)
+
+			msg := out()
+			if want == "" && strings.Contains(msg, "leaderboard") {
+				t.Errorf("no place expected off the board, got %q", msg)
+			}
+			if !strings.HasSuffix(msg, want) {
+				t.Errorf("got %q, want it to end %q", msg, want)
+			}
+		})
+	}
+}
+
 func TestMilesCmd_Self_NewcomerHint(t *testing.T) {
 	app := newTestApp(video.Video{})
 	// Brand-new user: monthly = 0, lifetime = 0 → triggers both newcomer hints.
