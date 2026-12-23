@@ -62,6 +62,8 @@ spec:
   selector:
     matchLabels:
       app: tripbot-youtube
+  strategy:
+    type: Recreate
   template:
     metadata:
       annotations:
@@ -150,7 +152,7 @@ spec:
                 name: tripbot-youtube-config
             - secretRef:
                 name: tripbot-database-creds
-          image: adanalife/tripbot:main
+          image: adanalife/tripbot-migrate:main
           imagePullPolicy: Always
           name: migrate
           resources:

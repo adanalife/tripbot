@@ -8,14 +8,15 @@ import (
 	"github.com/adanalife/tripbot/pkg/gateway"
 )
 
-// Twitch is the command-time Twitch Helix surface the chatbot needs. Today
-// that's only follow lookups (followageCmd); it grows as admin-panel Helix
-// features land (ban/timeout, send-as-broadcaster).
+// Twitch is the Twitch Helix surface the chatbot needs: follow lookups
+// (followageCmd) and a new follower's public profile. It grows as admin-panel
+// Helix features land (ban/timeout, send-as-broadcaster).
 //
 // The Helix API is owned by the platform-gateway (gateway-twitch); this seam is
 // the HTTP client that reaches it, so command code never names a transport.
 type Twitch interface {
 	FollowedAt(username string) (time.Time, bool)
+	Profile(username string) (gateway.UserProfile, bool)
 }
 
 // newTwitch wires the production Twitch adapter — the platform-gateway HTTP
@@ -35,6 +36,8 @@ func newTwitch(a *App) Twitch {
 type noTwitch struct{}
 
 func (noTwitch) FollowedAt(string) (time.Time, bool) { return time.Time{}, false }
+
+func (noTwitch) Profile(string) (gateway.UserProfile, bool) { return gateway.UserProfile{}, false }
 
 // gatewayTwitch is the HTTP adapter — it reaches the platform-gateway
 // gateway-twitch instance via the shared pkg/gateway client. It satisfies the
@@ -59,4 +62,21 @@ func (g gatewayTwitch) FollowedAt(username string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return when, ok
+}
+
+// profileTimeout bounds a profile read. The profile only decorates an event
+// that is worth sending without it, so a slow gateway must not hold it long.
+const profileTimeout = 3 * time.Second
+
+// Profile asks the gateway who username is. It fails closed (ok=false) on any
+// error, including the 404 of a gateway with no profile route.
+func (g gatewayTwitch) Profile(username string) (gateway.UserProfile, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), profileTimeout)
+	defer cancel()
+	p, err := g.client.UserProfile(ctx, username)
+	if err != nil {
+		slog.Warn("gateway UserProfile failed", "username", username, "err", err)
+		return gateway.UserProfile{}, false
+	}
+	return p, true
 }

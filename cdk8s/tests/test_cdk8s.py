@@ -122,6 +122,15 @@ def test_prod_pinned_others_float(env, platform):
     else:
         assert tag == ENVS[env].image_tag
         assert container["imagePullPolicy"] == "Always"
+        # The schema image rides tripbot's tag: same release, no pin of its
+        # own. Floating envs only — prod's dist is frozen at its pin, so a
+        # construct change reaches it at the next bump.
+        migrate = next(
+            c
+            for c in dep["spec"]["template"]["spec"]["initContainers"]
+            if c["name"] == "migrate"
+        )
+        assert migrate["image"] == f"adanalife/tripbot-migrate:{tag}"
 
 
 @pytest.mark.parametrize("env", list(ENV_PLATFORMS))
@@ -367,3 +376,15 @@ def test_stage_obs_feeders_colocate_with_obs():
     assert any(t.get("key") == "dana.lol/rpi5" for t in spec.get("tolerations", []))
     # ... but carries no independent rpi5 board pull.
     assert not _prefers_rpi5(spec)
+
+
+@pytest.mark.parametrize(
+    "env,platform",
+    [p for p in ENV_PLATFORM_PAIRS if p[0] != "prod-1"],
+    ids=lambda v: str(v),
+)
+def test_tripbot_never_runs_two_pods_through_a_rollout(env, platform):
+    """Two tripbots on one platform both save viewers' lifetime miles as
+    absolute values, and the last writer erases the other's accrual."""
+    (dep,) = _by_kind(_objects(f"{env}-tripbot-{platform}"), "Deployment")
+    assert dep["spec"]["strategy"] == {"type": "Recreate"}

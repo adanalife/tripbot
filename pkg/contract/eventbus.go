@@ -179,6 +179,13 @@ var (
 		{"gift_count", intType(), false},
 		{"is_anonymous", boolType(), false},
 		{"message", strType(), false},
+		{"followers", intType(), false},
+		{"account_created_at", dateType(), false},
+		{"broadcaster_type", strType(), false},
+		{"avatar_url", strType(), false},
+		{"miles", numType(), false},
+		{"guesses", intType(), false},
+		{"guesses_correct", intType(), false},
 		{"emitted_at", dateType(), true},
 	}
 	viewerCountFields = []field{

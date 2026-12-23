@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"time"
 
 	rot "github.com/adanalife/tripbot/pkg/rotator"
 	"github.com/gorilla/mux"
@@ -62,6 +63,68 @@ func (s onscreenStyle) ContentMarginLeftPx() int {
 	return s.AnchorXPx - s.FitWidthPx/2
 }
 
+// Anchored reports whether the overlay uses the anchored shrink-to-fit layout.
+func (s onscreenStyle) Anchored() bool {
+	return !s.IsImage && s.FitWidthPx > 0
+}
+
+// panel is one overlay box on a rendered page. With no W it fills the
+// viewport, which is how an overlay renders alone on its own page; on the HUD
+// page X/Y/W/H place it on the canvas.
+type panel struct {
+	onscreenStyle
+	X, Y, W, H int
+	Mirror     bool // flip the image left-to-right
+}
+
+// onscreenPage is what the template renders: any number of overlay boxes, plus
+// the full-canvas timewarp layer.
+type onscreenPage struct {
+	Title    string
+	Panels   []panel // bottom-most first
+	Timewarp bool
+}
+
+// hudPage is the render name of the page that carries every overlay at once,
+// so OBS needs one full-canvas browser source instead of one per overlay.
+const hudPage = "hud"
+
+// hudLayout places each overlay on the 1920x1080 canvas, bottom-most first.
+// Timewarp is absent because it covers the whole canvas, above all of these.
+var hudLayout = []panel{
+	{onscreenStyle: onscreenStyle{Name: SlugLeftMessage}, X: 0, Y: 1033, W: 640, H: 47},
+	{onscreenStyle: onscreenStyle{Name: SlugMiddleText}, X: 640, Y: 1033, W: 640, H: 47},
+	{onscreenStyle: onscreenStyle{Name: SlugRightMessage}, X: 1280, Y: 1033, W: 640, H: 47},
+	// The GPS icon sits inside the right rotator's strip, facing left.
+	{onscreenStyle: onscreenStyle{Name: SlugGPS}, X: 1504, Y: 1037, W: 34, H: 34, Mirror: true},
+	{onscreenStyle: onscreenStyle{Name: SlugLeaderboard}, X: 1500, Y: 60, W: 400, H: 400},
+	{onscreenStyle: onscreenStyle{Name: SlugWeather}, X: 24, Y: 24, W: 200, H: 64},
+	{onscreenStyle: onscreenStyle{Name: SlugGasGauge}, X: 24, Y: 92, W: 560, H: 40},
+	{onscreenStyle: onscreenStyle{Name: SlugMinimap}, X: 1576, Y: 843, W: 320, H: 178},
+	{onscreenStyle: onscreenStyle{Name: SlugReply}, X: 24, Y: 909, W: 720, H: 112},
+}
+
+// pageFor returns the page a render name resolves to: the HUD, or one overlay
+// alone.
+func pageFor(name string) (onscreenPage, bool) {
+	if name == hudPage {
+		page := onscreenPage{Title: name, Timewarp: true}
+		for _, p := range hudLayout {
+			p.onscreenStyle, _ = styleFor(p.Name)
+			page.Panels = append(page.Panels, p)
+		}
+		return page, true
+	}
+	style, ok := styleFor(name)
+	if !ok {
+		return onscreenPage{}, false
+	}
+	if name == SlugTimewarp {
+		return onscreenPage{Title: name, Timewarp: true}, true
+	}
+	return onscreenPage{Title: name, Panels: []panel{{onscreenStyle: style}}}, true
+}
+
 var onscreenRegistry = map[string]onscreenStyle{
 	SlugMiddleText: {
 		// Content supports inline markdown (see renderInlineMarkdown) so
@@ -96,6 +159,27 @@ var onscreenRegistry = map[string]onscreenStyle{
 	},
 	SlugGPS: {
 		Name: SlugGPS, IsImage: true,
+	},
+	SlugWeather: {
+		// Server emits the icon and the temperature as HTML (see weatherView).
+		Name: SlugWeather, FontCSS: `"Trebuchet MS", sans-serif`, FontSizePx: 28, ColorCSS: "#ffffff", DropShadow: true,
+		RenderAsHTML: true,
+	},
+	SlugReply: {
+		// Server emits the card's HTML (see renderReply). Sized to read over
+		// video rather than inside the bottom strip the other text sits in.
+		Name: SlugReply, FontCSS: `"Trebuchet MS", sans-serif`, FontSizePx: 26, ColorCSS: "#ffffff",
+		RenderAsHTML: true,
+	},
+	SlugMinimap: {
+		// An image the server draws (see minimapSVG). Its content is the
+		// position it was drawn for, which the page uses to reload it.
+		Name: SlugMinimap, IsImage: true,
+	},
+	SlugGasGauge: {
+		// Server emits the bar's HTML (see renderGasGauge).
+		Name: SlugGasGauge, FontCSS: `"Trebuchet MS", sans-serif`, FontSizePx: 18, ColorCSS: "#ffffff",
+		RenderAsHTML: true,
 	},
 }
 
@@ -148,30 +232,37 @@ func (s *Server) onscreensStateHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		out[slug] = view
 	}
+	now := time.Now()
+	out[SlugWeather] = weatherView(liveLocation.snapshot(now), s.weatherOnTurn(now))
+	// Last, so no overlay added to out above escapes it.
+	if s.cfg.IsProduction() {
+		hideUngraduated(out)
+	}
 	if err := json.NewEncoder(w).Encode(out); err != nil {
 		slog.ErrorContext(r.Context(), "encoding onscreens state", "err", err)
 	}
 }
 
 // onscreensRenderHandler returns the HTML page that an OBS browser source
-// loads for a single onscreen. The page polls /onscreens/state.json and
-// updates its DOM in place.
+// loads: one onscreen by its slug, or every onscreen at once as "hud". The
+// page polls /onscreens/state.json and updates its DOM in place.
 func (s *Server) onscreensRenderHandler(w http.ResponseWriter, r *http.Request) {
 	name := mux.Vars(r)["name"]
-	style, ok := styleFor(name)
+	page, ok := pageFor(name)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := onscreenTmpl.Execute(w, style); err != nil {
+	if err := onscreenTmpl.Execute(w, page); err != nil {
 		slog.ErrorContext(r.Context(), "rendering onscreen template", "err", err)
 	}
 }
 
 // onscreensAssetHandler serves the raw image bytes for image-type onscreens.
-// `gps` resolves to the embedded GPS overlay.
+// `gps` resolves to the embedded GPS overlay; `minimap` is drawn per request
+// from the last position the location feed reported.
 func (s *Server) onscreensAssetHandler(w http.ResponseWriter, r *http.Request) {
 	switch mux.Vars(r)["name"] {
 	case SlugGPS:
@@ -179,6 +270,12 @@ func (s *Server) onscreensAssetHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if _, err := w.Write(gpsPNG); err != nil {
 			slog.ErrorContext(r.Context(), "writing gps image", "err", err)
+		}
+	case SlugMinimap:
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "no-store")
+		if _, err := w.Write([]byte(s.minimapSVG())); err != nil {
+			slog.ErrorContext(r.Context(), "writing minimap image", "err", err)
 		}
 	default:
 		http.NotFound(w, r)

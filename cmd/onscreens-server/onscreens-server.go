@@ -43,7 +43,10 @@ func main() {
 	if printVersion(os.Args) {
 		return
 	}
-	slog.Info("onscreens-server starting", "version", version)
+	// --sample serves every overlay filled with sample content, for judging
+	// them in a browser.
+	sample := len(os.Args) > 1 && os.Args[1] == "--sample"
+	slog.Info("onscreens-server starting", "version", version, "sample", sample)
 
 	// Before bootstrap.Start, so there's no Sentry to report to yet — this is
 	// a plain exit with the reason on stderr.
@@ -51,6 +54,11 @@ func main() {
 	if err != nil {
 		slog.Error("could not load config", "err", err)
 		os.Exit(1)
+	}
+
+	if sample {
+		// No NATS, so live commands can't overwrite the sample content.
+		conf.NatsURL = ""
 	}
 
 	// ctx is canceled on SIGINT/SIGTERM; srv.Start returns when that
@@ -64,6 +72,10 @@ func main() {
 	// read by the time the listener accepts.
 	srv := onscreensServer.New(onscreensServer.Config{Version: version, Conf: conf})
 
+	if sample {
+		srv.ShowSample(ctx)
+	}
+
 	// Connect to NATS so Server.Start can attach subscribers. Optional —
 	// when NATS_URL is empty the conn is nil and the subscriber registration
 	// is skipped; HTTP remains the sole transport. The JetStream restores run
@@ -76,13 +88,19 @@ func main() {
 	// there (with a bounded retry while JetStream recovers) so a NATS restart
 	// that wiped storage gets its streams back; the restore runs only once,
 	// because after a reconnect the in-memory state is newer than anything a
-	// persist dropped during the outage left in the stream.
+	// persist dropped during the outage left in the stream. A reconnect
+	// republishes the in-memory middle text instead, so a wiped stream holds
+	// it again before the next show/hide.
 	var restored sync.Once
 	natsclient.Connect(conf.NatsURL, "onscreens-server", func(*nats.Conn) {
 		if err := natsclient.RetryDeclare(ctx, srv.EnsureStreams); err != nil {
 			slog.WarnContext(ctx, "onscreens jetstream stream setup failed; overlay state won't survive a restart", "err", err)
 		}
-		restored.Do(func() { srv.RestoreFromJetStream(ctx) })
+		first := false
+		restored.Do(func() { first = true; srv.RestoreFromJetStream(ctx) })
+		if !first {
+			srv.RepersistMiddleText(ctx)
+		}
 	})
 
 	// start the webserver — blocks until ListenAndServe fails or the

@@ -185,6 +185,8 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 			notificationFrame("channel.subscription.message",
 				`{"user_name":"resubber","tier":"3000","cumulative_months":12,"streak_months":3,"message":{"text":"hi dana"}}`),
 			notificationFrame("channel.raid", `{"from_broadcaster_user_name":"raider","viewers":77}`),
+			notificationFrame("channel.cheer", `{"user_name":"cheerer","bits":100,"is_anonymous":false,"message":"cheer100 hi"}`),
+			notificationFrame("channel.cheer", `{"user_name":"","bits":5,"is_anonymous":true,"message":"cheer5"}`),
 		},
 	}
 	cfg := f.start(t)
@@ -214,13 +216,20 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 			record("resub " + u + " " + strconv.Itoa(cum) + "/" + strconv.Itoa(streak) + " " + tier + " " + msg)
 		},
 		OnRaid: func(from string, viewers int) { record("raid " + from + " " + strconv.Itoa(viewers)) },
+		OnCheer: func(u string, bits int, anon bool) {
+			record("cheer " + u + " " + strconv.Itoa(bits) + " " + strconv.FormatBool(anon))
+		},
 	}
 
-	if err := run(t, cfg, h); err != nil {
-		t.Fatalf("Run after a normal close = %v, want nil", err)
+	// The close ends the session, and a lost session is an error however it
+	// was closed: nil would read as a clean shutdown and stop the redial.
+	if err := run(t, cfg, h); err == nil {
+		t.Fatal("Run after the close returned nil, want an error so the loop redials")
 	}
 
 	want := []string{
+		"cheer  5 true",
+		"cheer cheerer 100 false",
 		"follow follower",
 		"gift gifter 5 1000 true",
 		"raid raider 77",
@@ -253,6 +262,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 		"channel.subscription.gift":    {"1", bcast},
 		"channel.subscription.message": {"1", bcast},
 		"channel.raid":                 {"1", map[string]string{"to_broadcaster_user_id": "42"}},
+		"channel.cheer":                {"1", bcast},
 	}
 	reqs := f.requests()
 	if len(reqs) != len(wantSubs) {
@@ -286,8 +296,10 @@ func TestRun_SubscribesOnlyRegisteredHandlers(t *testing.T) {
 	f := &fakeTwitch{respond: accepted, closeCode: websocket.StatusNormalClosure}
 	cfg := f.start(t)
 
-	if err := run(t, cfg, Handlers{OnRaid: func(string, int) {}}); err != nil {
-		t.Fatalf("Run = %v, want nil", err)
+	// A normal close (1000) outside a reconnect is reported too — the library
+	// hands it back as no error, and the session is just as gone.
+	if err := run(t, cfg, Handlers{OnRaid: func(string, int) {}}); err == nil {
+		t.Fatal("Run after a normal close returned nil, want an error so the loop redials")
 	}
 	reqs := f.requests()
 	if len(reqs) != 1 || reqs[0].Type != "channel.raid" {
@@ -347,7 +359,7 @@ func TestRun_TokenRejection(t *testing.T) {
 	}
 }
 
-// Cancelling the context is the shutdown path: Run must return promptly, and
+// Canceling the context is the shutdown path: Run must return promptly, and
 // with nil, rather than hold the socket open. The library itself returns nil or
 // "use of closed network connection" depending on which of its goroutines
 // notices the cancellation first. The cancel lands mid-round, so this also
@@ -366,7 +378,7 @@ func TestRun_ReturnsNilOnCancel(t *testing.T) {
 			t.Fatalf("Run after cancel returned %v, want nil", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return after its context was cancelled")
+		t.Fatal("Run did not return after its context was canceled")
 	}
 	f.waitRound(t)
 }
@@ -381,14 +393,14 @@ func TestRun_ReportsMissingScopes(t *testing.T) {
 		want    []string
 	}{
 		{
-			name: "follow and the subscription family refused",
+			name: "follow, cheer and the subscription family refused",
 			respond: func(ev string) (int, string) {
 				if ev == "channel.raid" {
 					return accepted(ev)
 				}
 				return http.StatusForbidden, `{"error":"Forbidden","status":403}`
 			},
-			want: []string{"channel:read:subscriptions", "moderator:read:followers"},
+			want: []string{"bits:read", "channel:read:subscriptions", "moderator:read:followers"},
 		},
 		{
 			name: "a 401 is a refused token, not a missing scope",
@@ -415,10 +427,11 @@ func TestRun_ReportsMissingScopes(t *testing.T) {
 				OnGift:          func(string, int, string, bool) {},
 				OnResub:         func(string, int, int, string, string) {},
 				OnRaid:          func(string, int) {},
+				OnCheer:         func(string, int, bool) {},
 				OnMissingScopes: func(s []string) { reports <- slices.Clone(s) },
 			}
-			if err := run(t, cfg, h); err != nil {
-				t.Fatalf("Run = %v, want nil", err)
+			if err := run(t, cfg, h); err == nil {
+				t.Fatal("Run after the close returned nil, want an error so the loop redials")
 			}
 			var got []string
 			select {

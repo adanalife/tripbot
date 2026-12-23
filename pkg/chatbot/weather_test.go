@@ -29,13 +29,34 @@ func (r *recordingWeather) Historical(_ context.Context, when time.Time, lat, ln
 	return r.Result, r.Err
 }
 
+// A failed lookup leaves the overlay alone: it would only show the same feed
+// the lookup couldn't reach.
+func TestWeatherCmd_LookupErrorShowsNoOverlay(t *testing.T) {
+	app := newTestApp(newTestVideo("Wyoming", 43.0, -108.0, time.Date(2018, 3, 7, 15, 0, 0, 0, time.UTC)))
+	overlay := &recordingOnscreens{}
+	app.Onscreens = overlay
+	app.Weather = &recordingWeather{Err: context.DeadlineExceeded}
+
+	app.weatherCmd(context.Background(), newTestUser("viewer1"), nil)
+
+	if len(overlay.Calls) != 0 {
+		t.Errorf("expected no overlay on a failed lookup, got %v", overlay.Calls)
+	}
+}
+
 func TestWeatherCmd_SaysConditionsWithoutDate(t *testing.T) {
 	app := newTestApp(newTestVideo("Wyoming", 43.0, -108.0, time.Date(2018, 3, 7, 15, 0, 0, 0, time.UTC)))
 	chat := &recordingChat{}
 	app.Chat = chat
+	overlay := &recordingOnscreens{}
+	app.Onscreens = overlay
 	app.Weather = &recordingWeather{Result: "Clear sky, 58°F"}
 
 	app.weatherCmd(context.Background(), newTestUser("viewer1"), nil)
+
+	if len(overlay.Calls) != 1 || overlay.Calls[0] != "ShowWeather()" {
+		t.Errorf("expected the weather overlay to show, got %v", overlay.Calls)
+	}
 
 	if len(chat.Says) != 1 {
 		t.Fatalf("expected exactly one chat message, got %d: %v", len(chat.Says), chat.Says)

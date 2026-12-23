@@ -54,7 +54,7 @@ var bedDescs = map[beds.Bed]string{
 // albumDescs credits the albums whose directory name can't carry it — an
 // attribution has punctuation and a person in it, which a directory shouldn't.
 // Everything else is named from its directory, so this stays a handful of
-// entries rather than a catalogue that has to be fed.
+// entries rather than a catalog that has to be fed.
 var albumDescs = map[string]string{
 	"fifty-horizons": "Fifty Horizons, by wooderCZ",
 }
@@ -208,7 +208,7 @@ func bedNameList() []string {
 // names. Private stations are left out: chat can't select them.
 func stationIDs() []string {
 	var ids []string
-	for _, st := range beds.Stations {
+	for _, st := range beds.StationList() {
 		if !st.Private {
 			ids = append(ids, st.ID)
 		}
