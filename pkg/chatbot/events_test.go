@@ -10,11 +10,11 @@ import (
 // event trail; every write succeeds and is discarded.
 type noopEvents struct{}
 
-func (noopEvents) Follow(_ context.Context, _ string) error                { return nil }
-func (noopEvents) Subscribe(_ context.Context, _ string) error             { return nil }
-func (noopEvents) Unsubscribe(_ context.Context, _ string) error           { return nil }
-func (noopEvents) Raided(_ context.Context, _ events.Raid) error           { return nil }
-func (noopEvents) Correction(_ context.Context, _ string, _ float64) error { return nil }
+func (noopEvents) Follow(_ context.Context, _ string, _ events.Airing) error    { return nil }
+func (noopEvents) Subscribe(_ context.Context, _ string, _ events.Airing) error { return nil }
+func (noopEvents) Unsubscribe(_ context.Context, _ string) error                { return nil }
+func (noopEvents) Raided(_ context.Context, _ events.Raid) error                { return nil }
+func (noopEvents) Correction(_ context.Context, _ string, _ float64) error      { return nil }
 func (noopEvents) GuessSubmitted(_ context.Context, _ events.GuessSubmission) error {
 	return nil
 }
@@ -40,7 +40,9 @@ type recordedCorrection struct {
 }
 
 type recordingEvents struct {
-	Follows   []string
+	Follows []string
+	// Airings is what each Follow and Subscribe was stamped with, in call order.
+	Airings   []events.Airing
 	Subs      []string
 	Unsubs    []string
 	Guesses   []events.GuessSubmission
@@ -83,12 +85,14 @@ func (r *recordingEvents) Timewarp(_ context.Context, w events.Warp) error {
 	return nil
 }
 
-func (r *recordingEvents) Follow(_ context.Context, username string) error {
+func (r *recordingEvents) Follow(_ context.Context, username string, airing events.Airing) error {
+	r.Airings = append(r.Airings, airing)
 	r.Follows = append(r.Follows, username)
 	return nil
 }
 
-func (r *recordingEvents) Subscribe(_ context.Context, username string) error {
+func (r *recordingEvents) Subscribe(_ context.Context, username string, airing events.Airing) error {
+	r.Airings = append(r.Airings, airing)
 	r.Subs = append(r.Subs, username)
 	return nil
 }

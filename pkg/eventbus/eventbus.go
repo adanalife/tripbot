@@ -391,9 +391,11 @@ func EmitYoutubeBroadcast(ctx context.Context, env, videoID, privacy string, liv
 // empty when Reachable is false — the instance has no live connection to OBS
 // and therefore no state to report, which is not the same as a stopped stream.
 //
-// Published on change rather than on every read: it is a last-value cache
+// Published on every read (each poll tick), not only on change, so EmittedAt is
+// the freshness of the answer: a subscriber tells a steady stream from a
+// snapshot left behind by an instance that died. It is a last-value cache
 // (TRIPBOT_OBS, MaxMsgsPerSubject=1), so a fresh subscriber replays the current
-// state and then sees only transitions.
+// state and then sees every read, most of them repeating it.
 type OBSStream struct {
 	Platform  string `json:"platform"`
 	State     string `json:"state,omitempty"`
@@ -657,25 +659,29 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 // --- chat.subscriber --------------------------------------------------------
 
 // SubscriberEvent is the wire format for tripbot.<env>.chat.subscriber — a
-// notable community event (new follow, new sub, gifted subs, or a resub with a
-// message) the console surfaces in its chat panel: a distinctly-styled inline
+// notable community event (new follow, new sub, gifted subs, a resub with a
+// message, or a raid) the console surfaces in its chat panel: a distinctly-styled inline
 // line for every kind, plus a large celebratory banner for the sub kinds. Kind
 // selects the treatment and which of the optional fields carry meaning:
 //
-//	follow → username
+//	follow → username, and the follower's profile when the platform gave one:
+//	         followers, account_created_at, broadcaster_type
+//	         and their history on this channel when they have one:
+//	         miles, guesses, guesses_correct
 //	sub    → username, tier
 //	gift   → username (the gifter, or "" when is_anonymous), tier, gift_count
 //	resub  → username, tier, months (cumulative), streak, message
+//	raid   → username (the raiding channel)
 //
 // Emitted core (not streamed): these are live-only "don't miss it" moments —
 // there's nothing to replay for a viewer who wasn't watching, and the console
 // deliberately never re-animates a past event on reload.
 type SubscriberEvent struct {
-	// Platform is the streaming platform the event came from ("twitch"); empty
-	// on events emitted before the tag existed. Only Twitch has an EventSub
-	// source today, but the tag keeps the console's per-platform filter honest.
+	// Platform is the streaming platform the event came from; empty on events
+	// emitted before the tag existed. Twitch's kinds all arrive from EventSub;
+	// the other platforms send only follows, found by the follower diff.
 	Platform    string `json:"platform,omitempty"`
-	Kind        string `json:"kind"`     // "follow" | "sub" | "gift" | "resub"
+	Kind        string `json:"kind"`     // "follow" | "sub" | "gift" | "resub" | "raid"
 	Username    string `json:"username"` // the actor; "" for an anonymous gifter
 	Tier        string `json:"tier,omitempty"`
 	Months      int    `json:"months,omitempty"`       // cumulative months (resub)
@@ -683,7 +689,16 @@ type SubscriberEvent struct {
 	GiftCount   int    `json:"gift_count,omitempty"`   // subs gifted in this event (gift)
 	IsAnonymous bool   `json:"is_anonymous,omitempty"` // anonymous gifter (gift)
 	Message     string `json:"message,omitempty"`      // resub message text (resub)
-	EmittedAt   string `json:"emitted_at"`
+	// Followers is how many accounts follow the actor's own channel (follow).
+	// A pointer because zero is an answer: nil means the profile wasn't read.
+	Followers        *int    `json:"followers,omitempty"`
+	AccountCreatedAt string  `json:"account_created_at,omitempty"` // RFC 3339; when the actor's account was made (follow)
+	BroadcasterType  string  `json:"broadcaster_type,omitempty"`   // "affiliate" | "partner"; empty for an ordinary account (follow)
+	AvatarURL        string  `json:"avatar_url,omitempty"`         // the actor's profile picture (follow)
+	Miles            float32 `json:"miles,omitempty"`              // the actor's lifetime miles on this channel (follow)
+	Guesses          int64   `json:"guesses,omitempty"`            // answerable state guesses the actor has made (follow)
+	GuessesCorrect   int64   `json:"guesses_correct,omitempty"`    // how many of Guesses were right (follow)
+	EmittedAt        string  `json:"emitted_at"`
 }
 
 // SubscriberEventSubject returns the subscribe/publish subject for subscriber

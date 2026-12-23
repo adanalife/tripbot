@@ -54,12 +54,28 @@ func TestConnectViaGatewayInstallsThePlatformsClient(t *testing.T) {
 
 			// Every platform's outbound goes through the console mirror, or the
 			// admin console stops seeing what the bot says.
-			mirror, ok := a.Chat.(consoleMirror)
+			// A platform that can post sends through the paced queue, which
+			// wraps the mirror.
+			chat := a.Chat
+			q, queued := chat.(*sendQueue)
+			if queued != tt.wantPost {
+				t.Fatalf("Chat = %T on a platform with wantPost=%v", a.Chat, tt.wantPost)
+			}
+			if queued {
+				chat = q.inner
+			}
+			mirror, ok := chat.(consoleMirror)
 			if !ok {
-				t.Fatalf("Chat = %T, want consoleMirror", a.Chat)
+				t.Fatalf("Chat = %T, want consoleMirror", chat)
 			}
 			if mirror.platform != tt.platform {
 				t.Errorf("mirror platform = %q, want %q", mirror.platform, tt.platform)
+			}
+
+			// A platform that can't post is the one whose command answers need
+			// the reply overlay; one that can would show every answer twice.
+			if a.repliesOnScreen == tt.wantPost {
+				t.Errorf("repliesOnScreen = %v on a platform with wantPost=%v", a.repliesOnScreen, tt.wantPost)
 			}
 
 			switch inner := mirror.inner.(type) {

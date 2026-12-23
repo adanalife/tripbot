@@ -184,6 +184,7 @@ func (p *gatewayChatPoller) route(ctx context.Context, m gateway.InboundChatMess
 			Reply:       reply(m.Reply),
 			MessageType: m.MessageType,
 			Color:       m.Color,
+			ReceivedAt:  m.ReceivedAt,
 		})
 	case gateway.KindGift:
 		if m.Gift == nil {

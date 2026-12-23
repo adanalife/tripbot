@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/database/testdb"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/scoreboards"
+	"github.com/google/uuid"
 )
 
 // TestSessions_ConcurrentAccess hammers the session map and the leaderboard
@@ -450,20 +452,14 @@ func TestUpdateSession_OnlyLogsInNewChatters(t *testing.T) {
 	seedUsers(t, db, User{Username: "regular", NumVisits: 7})
 	ctx := context.Background()
 
-	rec := &recordingChatterSource{}
 	s := New(testConf, chatterSetSource{
-		recordingChatterSource: rec,
+		recordingChatterSource: &recordingChatterSource{},
 		chatters:               map[string]struct{}{"regular": {}, "newcomer": {}},
 	})
 	s.loggedIn["regular"] = &User{Username: "regular", Platform: testConf.Platform, NumVisits: 7, LoggedIn: time.Now()}
 
 	s.UpdateSession(ctx)
 
-	// login() consults the chatter source once per login, so one lookup means
-	// newcomer alone went through it.
-	if rec.subCalls != 1 {
-		t.Errorf("expected 1 login, got %d subscriber lookups", rec.subCalls)
-	}
 	if !s.isLoggedIn("newcomer") {
 		t.Error("expected the new chatter to be logged in")
 	}
@@ -555,5 +551,120 @@ func TestHasCommandAvailable_PersistsAcrossCopies(t *testing.T) {
 	second, _ := s.get("lurker")
 	if s.HasCommandAvailable(ctx, &second) {
 		t.Fatal("second command within 24h was granted")
+	}
+}
+
+// The command path runs on a copy of the session entry, so a !location reveal
+// has to reach the live entry for the viewer's next !guess to see it.
+func TestSetLastLocationTime_PersistsAcrossCopies(t *testing.T) {
+	s := New(testConf, noopChatterSource{})
+	s.loggedIn["peeker"] = &User{Username: "peeker", lastLocation: time.Now().AddDate(0, 0, -1)}
+	ctx := context.Background()
+
+	first, _ := s.get("peeker")
+	s.SetLastLocationTime(&first)
+	second, _ := s.get("peeker")
+	if second.HasGuessCommandAvailable(ctx, time.Time{}) {
+		t.Fatal("!guess allowed straight after a !location reveal")
+	}
+}
+
+// A reconcile tick logs every arrival in together and every departure out
+// together, and each viewer ends up exactly where a one-at-a-time login and
+// logout would have left them: the visit counted, the session's miles on the
+// users row and the monthly board, and a login/logout pair sharing a session
+// ID. A name the username column cannot hold is left out without costing the
+// rest of the batch.
+func TestUpdateSession_BatchesArrivalsAndDepartures(t *testing.T) {
+	db := testdb.New(t)
+	seedUsers(t, db, User{Username: "returning", NumVisits: 7, Miles: 3})
+	ctx := context.Background()
+
+	tooLong := strings.Repeat("x", 65)
+	chatters := map[string]struct{}{"returning": {}, "brandnew": {}, tooLong: {}}
+	source := chatterSetSource{recordingChatterSource: &recordingChatterSource{}, chatters: chatters}
+	s := New(testConf, source)
+
+	s.UpdateSession(ctx)
+
+	if s.LoggedInCount() != 2 || s.isLoggedIn(tooLong) {
+		t.Fatalf("expected the two storable chatters logged in, got %d", s.LoggedInCount())
+	}
+	for name, wantVisits := range map[string]uint16{"returning": 8, "brandnew": 2} {
+		stored, err := Find(ctx, testConf.Platform, name)
+		if err != nil {
+			t.Fatalf("Find %s: %v", name, err)
+		}
+		if stored.NumVisits != wantVisits {
+			t.Errorf("%s: visits = %d, want %d", name, stored.NumVisits, wantVisits)
+		}
+		if live, _ := s.get(name); live.ID != stored.ID || live.Miles != stored.Miles {
+			t.Errorf("%s: session entry %+v does not match its row", name, live)
+		}
+	}
+	if created, _ := Find(ctx, testConf.Platform, "brandnew"); created.FirstSeen.IsZero() || created.DateCreated.IsZero() {
+		t.Errorf("a new arrival's first_seen/date_created were not stamped: %+v", created)
+	}
+
+	// ten hours in chat at 0.1mi/3min is ~20 miles each
+	s.mu.Lock()
+	sessionIDs := map[string]uuid.UUID{}
+	for name, live := range s.loggedIn {
+		live.LoggedIn = time.Now().Add(-10 * time.Hour)
+		sessionIDs[name] = live.sessionID
+	}
+	s.mu.Unlock()
+
+	clear(chatters)
+	s.UpdateSession(ctx)
+
+	if s.LoggedInCount() != 0 {
+		t.Fatalf("expected everyone logged out, got %d", s.LoggedInCount())
+	}
+	for name, seeded := range map[string]float32{"returning": 3, "brandnew": 0} {
+		stored, err := Find(ctx, testConf.Platform, name)
+		if err != nil {
+			t.Fatalf("Find %s: %v", name, err)
+		}
+		if earned := stored.Miles - seeded; earned < 15 || earned > 25 {
+			t.Errorf("%s: expected ~20 session miles banked, got %v", name, earned)
+		}
+		if score := stored.GetScore(ctx, scoreboards.CurrentMilesScoreboard()); score < 15 || score > 25 {
+			t.Errorf("%s: expected ~20 miles on the monthly board, got %v", name, score)
+		}
+		var paired []events.Event
+		if err := db.Where("username = ? AND session_id = ?", name, sessionIDs[name]).Order("id").Find(&paired).Error; err != nil {
+			t.Fatalf("reading events: %v", err)
+		}
+		if len(paired) != 2 || paired[0].Event != "login" || paired[1].Event != "logout" {
+			t.Errorf("%s: expected one login and one logout on the session, got %+v", name, paired)
+		}
+	}
+}
+
+// A checkpoint banks every session in one pass, each with its own miles.
+func TestCheckpointMiles_BanksEachSessionItsOwnMiles(t *testing.T) {
+	testdb.New(t)
+	ctx := context.Background()
+
+	s := New(testConf, noopChatterSource{})
+	s.LoginIfNecessary(ctx, "long")
+	s.LoginIfNecessary(ctx, "short")
+	s.mu.Lock()
+	s.loggedIn["long"].LoggedIn = time.Now().Add(-10 * time.Hour)
+	s.loggedIn["short"].LoggedIn = time.Now().Add(-5 * time.Hour)
+	s.mu.Unlock()
+
+	s.CheckpointMiles(ctx)
+
+	for name, want := range map[string]float32{"long": 20, "short": 10} {
+		stored, err := Find(ctx, testConf.Platform, name)
+		if err != nil {
+			t.Fatalf("Find %s: %v", name, err)
+		}
+		score := stored.GetScore(ctx, scoreboards.CurrentMilesScoreboard())
+		if stored.Miles < want-1 || stored.Miles > want+1 || score < want-1 || score > want+1 {
+			t.Errorf("%s: banked %v miles and %v on the board, want ~%v on both", name, stored.Miles, score, want)
+		}
 	}
 }

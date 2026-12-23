@@ -39,6 +39,8 @@ spec:
   selector:
     matchLabels:
       app: tripbot-twitch
+  strategy:
+    type: Recreate
   template:
     metadata:
       annotations:
@@ -114,7 +116,7 @@ spec:
                 name: tripbot-twitch-config
             - secretRef:
                 name: tripbot-database-creds
-          image: adanalife/tripbot:main
+          image: adanalife/tripbot-migrate:main
           imagePullPolicy: Always
           name: migrate
           resources:

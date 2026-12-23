@@ -166,6 +166,123 @@
         ]
       }
     },
+    "reply_show": {
+      "subject": "tripbot.{env}.onscreens.reply.show.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "ReplyShow",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "username": {
+            "type": "string"
+          },
+          "msg": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "username",
+          "msg"
+        ]
+      }
+    },
+    "minimap_show": {
+      "subject": "tripbot.{env}.onscreens.minimap.show.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "Command",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "emitted_at"
+        ]
+      }
+    },
+    "minimap_hide": {
+      "subject": "tripbot.{env}.onscreens.minimap.hide.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "Command",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "emitted_at"
+        ]
+      }
+    },
+    "gauge_show": {
+      "subject": "tripbot.{env}.onscreens.gauge.show.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "GaugeShow",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fraction": {
+            "type": "number"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "fraction"
+        ]
+      }
+    },
+    "gauge_hide": {
+      "subject": "tripbot.{env}.onscreens.gauge.hide.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "Command",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "emitted_at"
+        ]
+      }
+    },
+    "weather_show": {
+      "subject": "tripbot.{env}.onscreens.weather.show.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "Command",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "emitted_at"
+        ]
+      }
+    },
     "location_update": {
       "subject": "tripbot.{env}.onscreens.location.update.{platform}",
       "transport": "core",
@@ -191,6 +308,12 @@
           },
           "sunset": {
             "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
           }
         },
         "required": [
@@ -199,7 +322,9 @@
           "state",
           "date",
           "weather",
-          "sunset"
+          "sunset",
+          "lat",
+          "lng"
         ]
       }
     },

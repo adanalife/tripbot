@@ -3,7 +3,7 @@ package rotator
 import "unicode/utf8"
 
 // Budget describes how much room a corner's text actually has on the OBS canvas.
-// The two corners are not the same size — the right corner's grey-box underlay
+// The two corners are not the same size — the right corner's gray-box underlay
 // is 369px against the left's 564px — so the same line can sit comfortably on
 // the left and overflow on the right.
 //

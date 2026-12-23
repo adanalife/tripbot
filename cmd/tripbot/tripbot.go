@@ -21,6 +21,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/eventsub"
 	"github.com/adanalife/tripbot/pkg/feature"
 	"github.com/adanalife/tripbot/pkg/gateway"
+	"github.com/adanalife/tripbot/pkg/ignorelist"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 	"github.com/adanalife/tripbot/pkg/locationfeed"
 	"github.com/adanalife/tripbot/pkg/natsclient"
@@ -295,9 +296,10 @@ func (t *Tripbot) Run() {
 	t.findInitialVideo()
 	// after findInitialVideo: its DB round-trip proves the DB is reachable
 	t.recordDeploy(ctx)
+	t.recordSchemaDeploy(ctx)
 	instrumentation.ChannelLive.OnTransition = t.streamTransitionHook() // before any liveness poll starts below
 	go t.reportOrphanedSessions(ctx, time.Now())
-	t.app.Video = chatbot.NewVideoAdapter(t.player)                         // commands read the same Player the cron refreshes
+	t.app.Video = chatbot.NewVideoAdapter(t.player, t.cfg.Corpora)          // commands read the same Player the cron refreshes
 	t.app.Sessions = chatbot.NewSessionsAdapter(t.cfg.Platform, t.sessions) // command-time queries
 	if t.platformIsTwitch() {
 		// Award viewer achievements on each clip transition. Twitch-only:
@@ -315,6 +317,7 @@ func (t *Tripbot) Run() {
 	t.sessions.InitLeaderboard(context.Background())
 	t.startFeatureFlags(ctx)
 	t.startRotatorEditing()
+	t.startIgnoreList(ctx)
 	// Install the outbound chat client before anything that can post through
 	// it: EventSub's follow/sub announcements, the cron's rotators, and the
 	// chat.send subscriber all start below.
@@ -539,6 +542,19 @@ func (t *Tripbot) startRotatorEditing() {
 	t.rotatorStore = rotatorstore.New(database.GormDB())
 	t.srv.SetRotators(t.rotatorStore,
 		onscreensClient.New(natsclient.DefaultPublisher(), t.cfg.Environment, t.cfg.Platform))
+}
+
+// startIgnoreList loads this platform's chat ignore list and hands the one
+// in-memory copy to both readers: the chatbot, which checks every inbound
+// message against it, and the console's /api/chat/ignores. A failed load is
+// logged and the list starts empty, so the console can still add to it.
+func (t *Tripbot) startIgnoreList(ctx context.Context) {
+	list := ignorelist.New(database.GormDB(), t.cfg.Platform)
+	if err := list.Load(ctx); err != nil {
+		slog.ErrorContext(ctx, "couldn't load the chat ignore list", "err", err)
+	}
+	t.app.Ignores = list
+	t.srv.SetIgnores(list)
 }
 
 // ensureRotatorCopyPublished declares the rotator-copy last-value stream and
@@ -1016,6 +1032,7 @@ func (t *Tripbot) eventSubAttempt(ctx context.Context, token string) error {
 		OnGift:        t.app.AnnounceGiftSub,
 		OnResub:       t.app.AnnounceResub,
 		OnRaid:        t.app.RecordRaid,
+		OnCheer:       t.app.AnnounceCheer,
 		// The console's auth card reads this through the auth status
 		// snapshot, so a short grant shows as needing a re-consent.
 		OnMissingScopes: mytwitch.SetBroadcasterMissingScopes,
@@ -1331,6 +1348,15 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		}, gocron.WithStartAt(gocron.WithStartImmediately()))
 	}
 
+	// YouTube's half of the follower diff, against its own gateway: the
+	// unfollow rows are stamped with this instance's platform.
+	if !t.platformIsTwitch() && t.cfg.YouTubeAPIURL != "" {
+		ytGateway := gateway.New(t.cfg.YouTubeAPIURL)
+		t.addJob(followerDiffInterval, "youtube.FollowerDiff", func(ctx context.Context) {
+			t.diffFollowers(ctx, ytGateway)
+		}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	}
+
 	// The facebook analog of the youtube ticker above: snapshot the Page's
 	// current broadcast (video id + public/unpublished privacy) so the
 	// console can badge and link an unpublished rehearsal, which the Page
@@ -1360,7 +1386,11 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		// oauth_tokens rows this instance never holds.
 		return
 	}
-	t.addJob(61*time.Second, "users.UpdateSession", t.sessions.UpdateSession)
+	// A tick that outlasts its interval is skipped, not run beside the next:
+	// two reconciles at once both see the same arrivals as logged out and log
+	// each one in twice.
+	t.addJob(61*time.Second, "users.UpdateSession", t.sessions.UpdateSession,
+		gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	// Session miles are otherwise only written at logout, so anything that
 	// kills the process mid-session loses them all. Banking on a timer bounds
 	// that loss to one interval.
@@ -1369,12 +1399,21 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 	// Derived-state reconciler over the events table (all platforms' events,
 	// but only one instance should run it — the twitch gate above covers that).
 	// Singleton mode + the reconciler's own row lock make overlap harmless.
-	t.addJob(5*time.Minute, "rollups.Reconcile", func(ctx context.Context) { rollups.Reconcile(ctx, t.cfg) },
-		gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	// The tick that freezes a finished month announces its final boards.
+	t.addJob(5*time.Minute, "rollups.Reconcile", func(ctx context.Context) {
+		if rollups.Reconcile(ctx, t.cfg) {
+			t.app.AnnounceLastMonth(ctx)
+		}
+	}, gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	t.addJob(5*time.Minute, "chatbot.ShowRotatingLeaderboard", t.app.ShowRotatingLeaderboard)
 	t.addJob(5*time.Minute, "users.PrintCurrentSession", t.sessions.PrintCurrentSession)
 	t.addJob(5*time.Minute, "twitch.GetSubscribers", t.refreshSubscribers)
 	t.addJob(5*time.Minute, "twitch.GetFollowerCount", t.refreshFollowerCount)
+	t.addJob(followerDiffInterval, "twitch.FollowerDiff", func(ctx context.Context) {
+		if t.gateway != nil {
+			t.diffFollowers(ctx, t.gateway)
+		}
+	}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	// Run publishes the first snapshot once NATS is connected; this keeps it
 	// fresh. Registered here rather than as its own goroutine so a panic in the
 	// token read is recovered and each publish gets a span and duration metric.

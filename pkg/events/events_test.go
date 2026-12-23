@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
@@ -48,16 +49,16 @@ var writers = []struct {
 		return Login(ctx, cfg, "someone", uuid.New(), Airing{})
 	}},
 	{"Logout", "logout", func(ctx context.Context, cfg *c.TripbotConfig) error {
-		return Logout(ctx, cfg, "someone", uuid.New(), nil, Airing{})
+		return Logouts(ctx, cfg, []Session{{Username: "someone", SessionID: uuid.New()}}, Airing{})
 	}},
 	{"Subscribe", "subscribe", func(ctx context.Context, cfg *c.TripbotConfig) error {
-		return Subscribe(ctx, cfg, "someone")
+		return Subscribe(ctx, cfg, "someone", Airing{})
 	}},
 	{"Unsubscribe", "unsubscribe", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return Unsubscribe(ctx, cfg, "someone")
 	}},
 	{"Follow", "follow", func(ctx context.Context, cfg *c.TripbotConfig) error {
-		return Follow(ctx, cfg, "someone")
+		return Follow(ctx, cfg, "someone", Airing{})
 	}},
 	{"Correction", "correction", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return Correction(ctx, cfg, "someone", -1.5)
@@ -99,6 +100,9 @@ var writers = []struct {
 		return CommandRan(ctx, cfg, CommandRun{
 			Username: "someone", Command: "!location",
 		})
+	}},
+	{"Unfollow", "unfollow", func(ctx context.Context, cfg *c.TripbotConfig) error {
+		return Unfollow(ctx, cfg, "someone", "42", nil, time.Now())
 	}},
 	{"ConsoleAction", "console_action", func(ctx context.Context, cfg *c.TripbotConfig) error {
 		return ConsoleAction(ctx, cfg, ConsoleActionMeta{
@@ -168,7 +172,13 @@ func TestSessionWritersRecordAiring(t *testing.T) {
 			return Login(ctx, cfg, "someone", uuid.New(), Airing{VideoID: 42, TsSec: &ts})
 		}},
 		{"Logout", "logout", func(ctx context.Context, cfg *c.TripbotConfig) error {
-			return Logout(ctx, cfg, "someone", uuid.New(), nil, Airing{VideoID: 42, TsSec: &ts})
+			return Logouts(ctx, cfg, []Session{{Username: "someone", SessionID: uuid.New()}}, Airing{VideoID: 42, TsSec: &ts})
+		}},
+		{"Follow", "follow", func(ctx context.Context, cfg *c.TripbotConfig) error {
+			return Follow(ctx, cfg, "someone", Airing{VideoID: 42, TsSec: &ts})
+		}},
+		{"Subscribe", "subscribe", func(ctx context.Context, cfg *c.TripbotConfig) error {
+			return Subscribe(ctx, cfg, "someone", Airing{VideoID: 42, TsSec: &ts})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -274,6 +284,30 @@ func TestGuessSubmittedRow(t *testing.T) {
 	err := GuessSubmitted(context.Background(), &c.TripbotConfig{Platform: "twitch"}, GuessSubmission{
 		Username: "someone", Guessed: "Colorado", Actual: "Colorado", Correct: true,
 		VideoID: 42, TsSec: &ts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A guess that followed a reveal carries it in the meta — who named the
+// answer, with which command, how long before — so a rollup can set
+// piggybacks aside. The key is absent, not null, when nobody had.
+func TestGuessSubmittedRowCarriesReveal(t *testing.T) {
+	mock := installMockDB(t)
+	mock.ExpectQuery(`INSERT INTO "events"`).
+		WithArgs(
+			"someone", "twitch", "guess_submitted", sqlmock.AnyArg(), sqlmock.AnyArg(), nil, nil, nil,
+			`{"guessed":"Colorado","actual":"Colorado","correct":true,"distance_mi":0,"reveal":{"by":"kate","command":"location","secs_before":42.5}}`,
+		).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+
+	err := GuessSubmitted(context.Background(), &c.TripbotConfig{Platform: "twitch"}, GuessSubmission{
+		Username: "someone", Guessed: "Colorado", Actual: "Colorado", Correct: true,
+		Reveal: &GuessReveal{By: "kate", Command: "location", SecsBefore: 42.5},
 	})
 	if err != nil {
 		t.Fatal(err)
