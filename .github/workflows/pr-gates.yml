@@ -16,7 +16,7 @@ on:
 concurrency:
   # A label event gets a group of its own. A PR opened with labels fires `opened`
   # and one `labeled` per label in the same second; canceling among those can
-  # leave a cancelled `gates / gates` on the head that shadows the green one and
+  # leave a canceled `gates / gates` on the head that shadows the green one and
   # blocks the merge until someone re-runs it.
   group: pr-gates-${{ github.event.pull_request.number }}-${{ contains(github.event.action, 'label') && github.run_id || 'head' }}
   cancel-in-progress: true
