@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -135,6 +136,63 @@ func TestNowPlaying_NoCachedValue_ReturnsError(t *testing.T) {
 
 	if _, _, err := np.current(context.Background(), DefaultStation()); err == nil {
 		t.Error("expected error when no cached value and fetch fails")
+	}
+}
+
+// A station that is down answers every asker inside the TTL from one fetch,
+// whether or not there was a song to fall back on.
+func TestNowPlaying_AFailedFetchIsCached(t *testing.T) {
+	for name, title := range map[string]string{"no song yet": "", "song cached": "Artist - Song"} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 && title != "" {
+					writeICY(t, w, r, title)
+					return
+				}
+				http.Error(w, "boom", http.StatusInternalServerError)
+			}))
+			defer srv.Close()
+
+			np := &nowPlaying{streamURL: stubStreamURL(srv.URL), ttl: time.Minute}
+			ask := func() error {
+				_, got, err := np.current(context.Background(), DefaultStation())
+				if title != "" && got != "Song" {
+					t.Errorf("title = %q; want the last known song", got)
+				}
+				return err
+			}
+			first := ask()
+			np.fetchedAt = time.Now().Add(-2 * time.Minute) // the good answer, if any, has expired
+			second := ask()
+			before := calls.Load()
+			third := ask()
+			if calls.Load() != before {
+				t.Errorf("a failed fetch was repeated inside the TTL (%d fetches)", calls.Load())
+			}
+			if wantErr := title == ""; (first != nil) != wantErr || (second != nil) != wantErr || (third != nil) != wantErr {
+				t.Errorf("errs = %v, %v, %v; want errors = %v", first, second, third, wantErr)
+			}
+		})
+	}
+}
+
+// An asker who hangs up mid-fetch must not leave its cancellation as the
+// station's answer.
+func TestNowPlaying_ACanceledAskIsNotCached(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeICY(t, w, r, "Artist - Song")
+	}))
+	defer srv.Close()
+
+	np := &nowPlaying{streamURL: stubStreamURL(srv.URL), ttl: time.Minute}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := np.current(ctx, DefaultStation()); err == nil {
+		t.Fatal("expected the canceled ask to error")
+	}
+	if _, title, err := np.current(context.Background(), DefaultStation()); err != nil || title != "Song" {
+		t.Errorf("next ask = %q, %v; want the song", title, err)
 	}
 }
 
