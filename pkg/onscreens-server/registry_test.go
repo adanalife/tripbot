@@ -39,7 +39,7 @@ func TestProductionStateKeepsTheGraduatedOverlays(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decoding state.json: %v", err)
 	}
-	for _, slug := range []string{SlugMiddleText, SlugLeaderboard, SlugLeftMessage, SlugRightMessage, SlugTimewarp, SlugGPS} {
+	for _, slug := range []string{SlugMiddleText, SlugLeaderboard, SlugLeftMessage, SlugRightMessage, SlugTimewarp, SlugGPS, SlugMinimap} {
 		if !got[slug].IsShowing {
 			t.Errorf("%s is hidden on production", slug)
 		}
