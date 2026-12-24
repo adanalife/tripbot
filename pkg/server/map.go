@@ -68,7 +68,8 @@ var corpusCache struct {
 
 // corpusBody returns the encoded route — or, with trimmed, only the stretches
 // the trims left off the air — building both if the cache is cold or stale.
-// Errors yield nil, which the handler serves as an empty route — the overlay is
+// A failed build serves the body it was meant to replace; with none yet it
+// yields nil, which the handler serves as an empty route — the overlay is
 // decoration, so it degrades rather than failing the page.
 //
 // The route itself is split without the trimmed points, so a trim never moves
@@ -78,6 +79,12 @@ var corpusCache struct {
 func corpusBody(ctx context.Context, trimmed bool) []byte {
 	corpusCache.Lock()
 	defer corpusCache.Unlock()
+	cached := func() []byte {
+		if trimmed {
+			return corpusCache.trimmed
+		}
+		return corpusCache.body
+	}
 	if corpusCache.body == nil || time.Since(corpusCache.builtAt) >= corpusTTL {
 		// Every later ask is served from this build, so it outlives the one
 		// that started it: a caller that hangs up mid-read would otherwise
@@ -86,7 +93,7 @@ func corpusBody(ctx context.Context, trimmed bool) []byte {
 		defer cancel()
 		pts := corpusRoute(buildCtx)
 		if len(pts) == 0 {
-			return nil
+			return cached()
 		}
 		aired := make([]video.RoutePoint, 0, len(pts))
 		for _, p := range pts {
@@ -104,17 +111,14 @@ func corpusBody(ctx context.Context, trimmed bool) []byte {
 		trimmedBody, errTrimmed := encodeSegments(cut)
 		if errBody != nil || errTrimmed != nil {
 			slog.ErrorContext(ctx, "couldn't encode corpus route", "err", cmp.Or(errBody, errTrimmed))
-			return nil
+			return cached()
 		}
 		slog.InfoContext(ctx, "built corpus route",
 			"raw_points", len(pts), "trimmed_points", len(pts)-len(aired),
 			"bytes", len(body), "trimmed_bytes", len(trimmedBody))
 		corpusCache.body, corpusCache.trimmed, corpusCache.builtAt = body, trimmedBody, time.Now()
 	}
-	if trimmed {
-		return corpusCache.trimmed
-	}
-	return corpusCache.body
+	return cached()
 }
 
 // encodeSegments simplifies each segment in place and encodes the list; nil
