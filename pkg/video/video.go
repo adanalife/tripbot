@@ -92,6 +92,15 @@ func (p *Player) GetCurrentlyPlaying(ctx context.Context) {
 	if p.curVid != p.preVid {
 		// share the Video with the system, resetting the stopwatch with it
 		cur, err := LoadOrCreate(ctx, p.curVid)
+		if err != nil && validate(slug(p.curVid)) == nil {
+			// A well-named clip that would not load is the database failing,
+			// not a clip with no record. Leave the previous clip in place so
+			// the next tick reads this one again, rather than announcing an
+			// empty Video for the length of the clip.
+			slog.DebugContext(ctx, "unable to load Video, will retry", "err", err, "file", p.curVid)
+			p.curVid = p.preVid
+			return
+		}
 		p.mu.Lock()
 		prev := p.playing
 		p.playing, p.timeStarted = cur, time.Now()

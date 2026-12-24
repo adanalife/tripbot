@@ -232,6 +232,42 @@ func TestPlayer_GetCurrentlyPlaying_FirstCall_FlaggedShowsGPS(t *testing.T) {
 	}
 }
 
+// A clip change read while the database is failing keeps the previous clip and
+// is read again on the next tick, rather than announcing an empty Video for the
+// length of the clip.
+func TestPlayer_GetCurrentlyPlaying_AFailedLoadIsRetriedNextTick(t *testing.T) {
+	db := testdb.New(t)
+	playoutCurrent := "2018_0514_224801_013.MP4"
+	p := NewPlayer(testConf, &recordingOnscreens{}, fakePlayoutServer(t, &playoutCurrent))
+	first := insertVideo(t, db, Video{Slug: "2018_0514_224801_013", Flagged: true, CoordSource: CoordSourceMissing})
+	second := insertVideo(t, db, Video{Slug: "2018_0514_225101_014", Flagged: true, CoordSource: CoordSourceMissing})
+	p.GetCurrentlyPlaying(context.Background())
+
+	// The next clip starts while every statement fails: the missing table
+	// errors the read, which aborts the transaction under the create.
+	playoutCurrent = "2018_0514_225101_014.MP4"
+	for _, stmt := range []string{"SAVEPOINT outage", "ALTER TABLE videos RENAME TO videos_away"} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	p.GetCurrentlyPlaying(context.Background())
+	if err := db.Exec("ROLLBACK TO SAVEPOINT outage").Error; err != nil {
+		t.Fatalf("end the outage: %v", err)
+	}
+	if got := p.Current().ID; got != first.ID {
+		t.Errorf("Current().ID during the outage = %d, want the previous clip %d", got, first.ID)
+	}
+
+	p.GetCurrentlyPlaying(context.Background())
+	if got := p.Current().ID; got != second.ID {
+		t.Errorf("Current().ID after the outage = %d, want the new clip %d", got, second.ID)
+	}
+	if n := playCount(t, db, second.ID); n != 1 {
+		t.Errorf("video_plays rows for the new clip = %d, want 1", n)
+	}
+}
+
 func TestPlayer_GetCurrentlyPlaying_FirstCall_NotFlaggedHidesGPS(t *testing.T) {
 	db := testdb.New(t)
 	rec := &recordingOnscreens{}
