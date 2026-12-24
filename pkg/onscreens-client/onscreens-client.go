@@ -104,6 +104,19 @@ func (c *Client) UpdateLocation(ctx context.Context, data oe.LocationData) error
 	return nil
 }
 
+// SetRotatorVar publishes one named rotator $variable value, eligible for ttl
+// unless republished sooner (see oe.RotatorVar). An empty value clears the name.
+// Fire-and-forget, like UpdateLocation.
+func (c *Client) SetRotatorVar(ctx context.Context, name, value string, ttl time.Duration) error {
+	c.publish(ctx, oe.RotatorVarSubject(c.env, c.platform), oe.RotatorVar{
+		Envelope:   oe.NewEnvelope(),
+		Name:       name,
+		Value:      value,
+		TTLSeconds: int(ttl.Seconds()),
+	})
+	return nil
+}
+
 // PublishRotatorConfig pushes edited corner-rotator copy to a platform's
 // onscreens-server, which swaps it into its live pools.
 //

@@ -1413,6 +1413,8 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		}
 	}, gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	t.addJob(5*time.Minute, "chatbot.ShowRotatingLeaderboard", t.app.ShowRotatingLeaderboard)
+	// Start immediately so a restart has $miles_leader back before the first tick.
+	t.addJob(5*time.Minute, "chatbot.PublishMilesLeader", t.app.PublishMilesLeader, gocron.WithStartAt(gocron.WithStartImmediately()))
 	t.addJob(5*time.Minute, "users.PrintCurrentSession", t.sessions.PrintCurrentSession)
 	t.addJob(5*time.Minute, "twitch.GetSubscribers", t.refreshSubscribers)
 	t.addJob(5*time.Minute, "twitch.GetFollowerCount", t.refreshFollowerCount)

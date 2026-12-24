@@ -52,6 +52,7 @@ func (s *Server) StartNATSSubscribers(ctx context.Context) {
 		{oe.GaugeHideSubject(env, platform), s.handleGaugeHide},
 		{oe.WeatherShowSubject(env, platform), s.handleWeatherShow},
 		{oe.LocationUpdateSubject(env, platform), s.handleLocationUpdate},
+		{oe.RotatorVarSubject(env, platform), s.handleRotatorVar},
 		{oe.RotatorConfigSubject(env, platform), s.handleRotatorConfig},
 	}
 	for _, sb := range subs {
@@ -187,6 +188,17 @@ func (s *Server) handleLocationUpdate(m *nats.Msg) {
 		"sunset":   ev.Sunset,
 	}, time.Now())
 	s.plotMinimap(ev.Lat, ev.Lng, ev.State, time.Now())
+}
+
+// handleRotatorVar caches one named $variable value for as long as its producer
+// said it holds. Lenient: a malformed body or a nameless value is dropped.
+func (s *Server) handleRotatorVar(m *nats.Msg) {
+	var ev oe.RotatorVar
+	if err := json.Unmarshal(m.Data, &ev); err != nil || ev.Name == "" {
+		slog.Error("nats: decode rotator.var", "err", err, "subject", m.Subject)
+		return
+	}
+	liveVars.set(ev.Name, ev.Value, time.Duration(ev.TTLSeconds)*time.Second, time.Now())
 }
 
 // handleTimewarpShow triggers the full-screen warp. The overlay's Content

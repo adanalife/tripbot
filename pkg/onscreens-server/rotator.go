@@ -176,14 +176,14 @@ func (r *rotator) loop() {
 // content picks the next line to display: the rare easter egg on a lucky roll,
 // otherwise a weighted-random pick from this corner's pool that doesn't collide
 // with whatever command the sibling corner is currently showing. Either way the
-// line's $variables are substituted from the clip data tripbot last pushed.
+// line's $variables are substituted from the data tripbot last pushed.
 //
 // A rare line whose variables don't resolve falls through to the pool rather than
 // spending the 1-in-RareOdds roll on a line it can't render.
 func (r *rotator) content() string {
 	cp := r.copy.Load()
 	now := time.Now()
-	vars := liveLocation.snapshot(now)
+	vars := rotatorVars(now)
 	if cp.rareMessage != "" && vars.Resolvable(cp.rareMessage) && rand.Intn(rot.RareOdds) == 0 {
 		return vars.Expand(cp.rareMessage)
 	}

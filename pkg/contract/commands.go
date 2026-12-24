@@ -82,6 +82,12 @@ var (
 		{"lat", numType(), true},
 		{"lng", numType(), true},
 	}
+	rotatorVarFields = []field{
+		{"emitted_at", dateType(), true},
+		{"name", strType(), true},
+		{"value", strType(), true},
+		{"ttl_seconds", intType(), true},
+	}
 	// One rotator line: the text plus its optional platform scoping and
 	// selection weight. Mirrors pkg/rotator.Message.
 	rotatorMessageFields = []field{
@@ -146,6 +152,7 @@ var commandEnvelopeFields = map[string][]field{
 	"GaugeShow":       gaugeShowFields,
 	"ReplyShow":       replyShowFields,
 	"LocationData":    locationUpdateFields,
+	"RotatorVar":      rotatorVarFields,
 	"RotatorConfig":   rotatorConfigFields,
 	"Command":         commandFields,
 	"PlayoutSkip":     playoutStepFields,
@@ -195,6 +202,7 @@ func commandsContract() orderedObject {
 			{"gauge_hide", commandSubject("gauge", "hide", "Command", commandFields)},
 			{"weather_show", commandSubject("weather", "show", "Command", commandFields)},
 			{"location_update", commandSubject("location", "update", "LocationData", locationUpdateFields)},
+			{"rotator_var", commandSubject("rotator", "var", "RotatorVar", rotatorVarFields)},
 			{"rotator_config", commandSubject("rotator", "config", "RotatorConfig", rotatorConfigFields)},
 			{"playout_play_random", domainSubject("playout", "play.random", "Command", commandFields)},
 			{"playout_play_file", domainSubject("playout", "play.file", "PlayFile", playFileFields)},

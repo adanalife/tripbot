@@ -328,6 +328,35 @@
         ]
       }
     },
+    "rotator_var": {
+      "subject": "tripbot.{env}.onscreens.rotator.var.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "RotatorVar",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "name",
+          "value",
+          "ttl_seconds"
+        ]
+      }
+    },
     "rotator_config": {
       "subject": "tripbot.{env}.onscreens.rotator.config.{platform}",
       "transport": "core",

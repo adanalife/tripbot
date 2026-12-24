@@ -42,6 +42,7 @@ var twitchOnlyJobs = []string{
 	"users.UpdateLeaderboard",
 	"rollups.Reconcile",
 	"chatbot.ShowRotatingLeaderboard",
+	"chatbot.PublishMilesLeader",
 	"users.PrintCurrentSession",
 	"twitch.GetSubscribers",
 	"twitch.GetFollowerCount",
