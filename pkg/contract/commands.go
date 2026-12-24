@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 )
 
-// This file declares the onscreens *command* registry — the NATS subjects that
+// This file declares the *command* registry — the NATS subjects that
 // drive the on-screen overlays (timewarp, middle text, leaderboard, GPS, reply,
-// minimap, gas gauge, weather) plus the location and rotator-config feeds,
+// minimap, gas gauge, weather) plus the location and rotator-config feeds, the
+// playout playback commands with the lastplayed record playout keeps, and the
+// OBS browser-source reload,
 // with each payload as a JSON Schema (draft 2020-12). It is emitted as the sibling commands.json by
 // `go generate ./pkg/contract`, exactly like eventbus.json.
 //
@@ -19,20 +21,27 @@ import (
 // without hand-rebuilding the subject strings or payload shapes (the exact
 // hazard the eventbus contract was created for).
 //
-// Source of truth: pkg/onscreens-events (the shared wire-format package, imported
-// by both the tripbot publisher and the onscreens-server subscriber).
+// Source of truth: the per-domain wire-format packages — pkg/onscreens-events
+// (imported by both the tripbot publisher and the onscreens-server subscriber),
+// pkg/playout-events (tripbot publishes; the playout server, in its own repo,
+// subscribes and generates its subject constants from commands.json) and
+// pkg/obs-events (the console publishes; tripbot subscribes).
 // commands_schema_test.go reflects over those structs — flattening the embedded
-// Envelope — to assert the declared field names + required-ness match, so a
-// struct change that isn't mirrored here fails CI. Reflection stays in the test
-// so pkg/contract never imports pkg/onscreens-events (package-boundary discipline).
+// Envelope — to assert the declared field names + required-ness match, and
+// renders each package's subject constructor against the declared template, so
+// a struct or subject change that isn't mirrored here fails CI. Reflection
+// stays in the test so pkg/contract never imports a wire package
+// (package-boundary discipline).
 
-const commandsComment = "Generated from pkg/onscreens-events via `go generate ./pkg/contract` — do not hand-edit. The NATS onscreens-command subject + envelope registry that tripbot and the admin console publish and onscreens-server consumes; payload schemas are JSON Schema (draft 2020-12)."
+const commandsComment = "Generated from pkg/onscreens-events, pkg/playout-events and pkg/obs-events via `go generate ./pkg/contract` — do not hand-edit. The NATS command subject + envelope registry: the onscreens commands tripbot and the admin console publish and onscreens-server consumes, the playback commands playout consumes with the lastplayed record it keeps, and the OBS reload tripbot consumes; payload schemas are JSON Schema (draft 2020-12)."
 
-// commandSubjectPattern documents the onscreens command subject convention. It
+// commandSubjectPattern documents the command subject convention. It
 // differs from the eventbus pattern by a trailing {platform} leaf — each
-// onscreens-server (onscreens-twitch / onscreens-youtube) subscribes only to its
-// own platform, so a Twitch-triggered overlay never renders on YouTube.
-const commandSubjectPattern = "tripbot.{env}.onscreens.{overlay}.{verb}.{platform}"
+// subscriber (onscreens-twitch / onscreens-youtube, playout-twitch /
+// playout-youtube, each platform's tripbot) subscribes only to its own
+// platform, so a Twitch-triggered overlay never renders on YouTube. {verb} is
+// one or two segments: onscreens commands spell it {overlay}.{verb}.
+const commandSubjectPattern = "tripbot.{env}.{domain}.{verb}.{platform}"
 
 // Declared onscreens command envelope field lists. Each mirrors the json tags of
 // the matching pkg/onscreens-events struct in promoted-field order (the embedded
@@ -99,6 +108,33 @@ var (
 	commandFields = []field{
 		{"emitted_at", dateType(), true},
 	}
+
+	// Playout payloads mirror pkg/playout-events. Skip and back share a shape
+	// and keep their own titles, as they keep their own Go types.
+	playoutStepFields = []field{
+		{"emitted_at", dateType(), true},
+		{"n", intType(), true},
+	}
+	playoutSeekFields = []field{
+		{"emitted_at", dateType(), true},
+		{"delta_ms", intType(), true},
+	}
+	playFileFields = []field{
+		{"emitted_at", dateType(), true},
+		{"file", strType(), true},
+	}
+	playFileAtFields = []field{
+		{"emitted_at", dateType(), true},
+		{"file", strType(), true},
+		{"position_ms", intType(), false},
+	}
+	// emitted_at is a plain string here, not a date-time: playout publishes the
+	// record with it empty, and nothing reads it back.
+	lastPlayedFields = []field{
+		{"emitted_at", strType(), true},
+		{"file", strType(), true},
+		{"position_ms", intType(), false},
+	}
 )
 
 // commandEnvelopeFields maps each declared schema title to its field list so the
@@ -112,21 +148,33 @@ var commandEnvelopeFields = map[string][]field{
 	"LocationData":    locationUpdateFields,
 	"RotatorConfig":   rotatorConfigFields,
 	"Command":         commandFields,
+	"PlayoutSkip":     playoutStepFields,
+	"PlayoutBack":     playoutStepFields,
+	"PlayoutSeek":     playoutSeekFields,
+	"PlayFile":        playFileFields,
+	"PlayFileAt":      playFileAtFields,
+	"LastPlayed":      lastPlayedFields,
 }
 
-// commandSubject renders one subject entry: the subject template, the transport
-// (core NATS for every onscreens command — fire-and-forget, nothing replayed),
-// and the payload schema.
-func commandSubject(overlay, verb, schemaTitle string, fields []field) orderedObject {
+// domainSubject renders one subject entry: the subject template, the transport
+// (core NATS for every command — fire-and-forget, nothing replayed), and the
+// payload schema.
+func domainSubject(domain, verb, schemaTitle string, fields []field) orderedObject {
 	return orderedObject{
-		{"subject", "tripbot.{env}.onscreens." + overlay + "." + verb + ".{platform}"},
+		{"subject", "tripbot.{env}." + domain + "." + verb + ".{platform}"},
 		{"transport", "core"},
 		{"schema", objectSchema(schemaTitle, fields)},
 	}
 }
 
-// commandsContract builds the full onscreens command registry in stable on-disk
-// order, grouped by overlay (show before hide), then the feeds.
+// commandSubject renders one onscreens command entry.
+func commandSubject(overlay, verb, schemaTitle string, fields []field) orderedObject {
+	return domainSubject("onscreens", overlay+"."+verb, schemaTitle, fields)
+}
+
+// commandsContract builds the full command registry in stable on-disk
+// order: onscreens grouped by overlay (show before hide), then the feeds, then
+// playout, then obs.
 func commandsContract() orderedObject {
 	return orderedObject{
 		{"_comment", commandsComment},
@@ -148,6 +196,23 @@ func commandsContract() orderedObject {
 			{"weather_show", commandSubject("weather", "show", "Command", commandFields)},
 			{"location_update", commandSubject("location", "update", "LocationData", locationUpdateFields)},
 			{"rotator_config", commandSubject("rotator", "config", "RotatorConfig", rotatorConfigFields)},
+			{"playout_play_random", domainSubject("playout", "play.random", "Command", commandFields)},
+			{"playout_play_file", domainSubject("playout", "play.file", "PlayFile", playFileFields)},
+			{"playout_play_at", domainSubject("playout", "play.at", "PlayFileAt", playFileAtFields)},
+			{"playout_skip", domainSubject("playout", "skip", "PlayoutSkip", playoutStepFields)},
+			{"playout_back", domainSubject("playout", "back", "PlayoutBack", playoutStepFields)},
+			{"playout_seek", domainSubject("playout", "seek", "PlayoutSeek", playoutSeekFields)},
+			// State, not a command: playout publishes where its playhead is and
+			// reads it back on startup; the stream keeps the last record per
+			// platform. It sits here because playout reads this file and no other.
+			{"playout_lastplayed", orderedObject{
+				{"subject", "tripbot.{env}.playout.lastplayed.{platform}"},
+				{"wildcard", "tripbot.{env}.playout.lastplayed.*"},
+				{"transport", "jetstream"},
+				{"stream", "TRIPBOT_PLAYOUT_LASTPLAYED"},
+				{"schema", objectSchema("LastPlayed", lastPlayedFields)},
+			}},
+			{"obs_refresh", domainSubject("obs", "refresh", "Command", commandFields)},
 		}},
 	}
 }
