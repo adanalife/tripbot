@@ -1,0 +1,1 @@
+The right corner rotator points Facebook, TikTok and Instagram viewers at the YouTube stream: "Watch the full stream on `!youtube`" where the bot can answer, and the channel by name ("YouTube: @adanalife_") in the promo pool shown where it cannot. Not on Twitch or on YouTube itself. A platform whose rotator copy has been edited in the console keeps its stored copy.

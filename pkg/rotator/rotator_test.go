@@ -182,3 +182,32 @@ func TestDefaultConfigIsolatesCallers(t *testing.T) {
 		t.Errorf("mutating a returned config changed the defaults: %q", got)
 	}
 }
+
+// TestDefaultsPointAtYouTubeFromTheOtherStreams: the right corner sends viewers
+// to the YouTube stream everywhere but on YouTube itself and on Twitch, as a
+// command where the bot can answer and as the channel's name where it can't.
+func TestDefaultsPointAtYouTubeFromTheOtherStreams(t *testing.T) {
+	mentions := func(msgs []Message, want string) bool {
+		for _, m := range msgs {
+			if strings.Contains(m.Text, want) {
+				return true
+			}
+		}
+		return false
+	}
+	for platform, want := range map[string]bool{
+		PlatformFacebook: true, PlatformTikTok: true, PlatformInstagram: true,
+		PlatformTwitch: false, PlatformYouTube: false,
+	} {
+		right := DefaultConfigFor(platform).Right
+		if got := mentions(right.Messages, "`!youtube`"); got != want {
+			t.Errorf("%s command pool names !youtube = %v, want %v", platform, got, want)
+		}
+		if got := mentions(right.PromoMessages, "YouTube: @adanalife_"); got != want {
+			t.Errorf("%s promo pool names the channel = %v, want %v", platform, got, want)
+		}
+		if mentions(right.PromoMessages, "!youtube") {
+			t.Errorf("%s promo pool names a command nobody can see answered", platform)
+		}
+	}
+}
