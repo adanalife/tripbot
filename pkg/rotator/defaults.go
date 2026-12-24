@@ -92,7 +92,7 @@ var defaultRightMessages = []Message{
 	{Text: "Try running `!location`", Weight: 2},
 	{Text: "Try running `!timewarp`"},
 	{Text: "Streaming 24 hours a day"},
-	{Text: "Watch the full stream on `!youtube`", Platforms: otherStreams},
+	{Text: "Now available on `!youtube`", Platforms: otherStreams},
 }
 
 // defaultPromoRightMessages replace the full command-hint right pool in
@@ -109,7 +109,7 @@ var defaultPromoRightMessages = []Message{
 	{Text: "Driving across America, 24 hours a day"},
 	{Text: "Subscribe to ride along", Platforms: []string{PlatformYouTube}},
 	{Text: "Follow to ride along", Platforms: []string{PlatformTikTok, PlatformInstagram}},
-	{Text: "Watch the full stream on YouTube: @adanalife_", Platforms: otherStreams},
+	{Text: "Now available on YouTube: @adanalife_", Platforms: otherStreams},
 	{Text: "Slow-TV from the open road — just the drive"},
 	{Text: "Real dashcam footage, streaming nonstop"},
 }
