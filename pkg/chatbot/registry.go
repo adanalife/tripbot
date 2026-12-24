@@ -262,7 +262,7 @@ func (a *App) buildRegistry() []Command {
 		{
 			Trigger:        "!miles",
 			Help:           "Your accumulated miles",
-			Aliases:        []string{"!points"},
+			Aliases:        []string{"!points", "!watchtime"},
 			Handler:        a.milesCmd,
 			RequiresFollow: true,
 		},

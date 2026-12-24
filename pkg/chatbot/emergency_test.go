@@ -22,7 +22,7 @@ func TestRunCommand_ModsOnlySwitch(t *testing.T) {
 		app.Flags = &recordingFlags{Set: map[string]bool{modsOnlyFlagKey: on}}
 
 		app.runCommand(context.Background(), newTestUser("viewer"), "!help")
-		app.runCommand(context.Background(), newTestUser("viewer"), "!watchtime")
+		app.runCommand(context.Background(), newTestUser("viewer"), "!lurk")
 
 		if on {
 			if len(chat.Says) != 0 || len(rec.Runs) != 0 || len(rec.Refusals) != 0 {
