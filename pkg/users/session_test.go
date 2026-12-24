@@ -443,34 +443,34 @@ func TestCheckpointMiles(t *testing.T) {
 	}
 }
 
-// A session accrues miles for its first 24h only, and passing that cap writes
-// one session_over_24h event however many checkpoints and the logout see it.
-// A known bot passes the cap silently.
-func TestSessionCap(t *testing.T) {
+// A session past 24h keeps accruing miles, and writes one session_over_24h
+// event however many checkpoints and the logout see it. A known bot writes
+// none.
+func TestLongSession(t *testing.T) {
 	db := testdb.New(t)
 	ctx := context.Background()
 
 	s := New(testConf, noopChatterSource{})
-	s.LoginIfNecessary(ctx, "farmer")
+	s.LoginIfNecessary(ctx, "lurker")
 	s.LoginIfNecessary(ctx, "knownbot")
 	s.mu.Lock()
-	s.loggedIn["farmer"].LoggedIn = time.Now().Add(-30 * time.Hour)
+	s.loggedIn["lurker"].LoggedIn = time.Now().Add(-30 * time.Hour)
 	s.loggedIn["knownbot"].LoggedIn = time.Now().Add(-30 * time.Hour)
 	s.loggedIn["knownbot"].IsBot = true
 	s.mu.Unlock()
 
 	s.CheckpointMiles(ctx)
 	s.CheckpointMiles(ctx)
-	s.LogoutIfNecessary(ctx, "farmer")
+	s.LogoutIfNecessary(ctx, "lurker")
 	s.LogoutIfNecessary(ctx, "knownbot")
 
-	stored, err := Find(ctx, testConf.Platform, "farmer")
+	stored, err := Find(ctx, testConf.Platform, "lurker")
 	if err != nil {
 		t.Fatalf("Find: %v", err)
 	}
-	// 24h at 0.1mi/3min is 48 miles; thirty uncapped hours would be 60.
-	if stored.Miles < 47.9 || stored.Miles > 48.1 {
-		t.Errorf("expected 48 capped miles, got %v", stored.Miles)
+	// 30h at 0.1mi/3min
+	if stored.Miles < 59.9 || stored.Miles > 60.1 {
+		t.Errorf("expected 60 miles, got %v", stored.Miles)
 	}
 
 	count := func(username string) int64 {
@@ -480,7 +480,7 @@ func TestSessionCap(t *testing.T) {
 		}
 		return n
 	}
-	if n := count("farmer"); n != 1 {
+	if n := count("lurker"); n != 1 {
 		t.Errorf("expected 1 session_over_24h event, got %d", n)
 	}
 	if n := count("knownbot"); n != 0 {

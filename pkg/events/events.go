@@ -146,10 +146,10 @@ func sessionEvents(kind string, sessions []Session, airing Airing) []Event {
 	return es
 }
 
-// SessionOver24h records that a viewer's session passed the 24h miles cap.
-// Written once per session, paired to it by sessionID: a continuous day in
-// chat is the signature of an idle farming account, so this is the row an
-// admin review of the leaderboard starts from.
+// SessionOver24h records that a viewer's session reached 24h.
+// Written once per session, paired to it by sessionID. Informational: a
+// continuous day in chat can be a devoted lurker or an idle account, and the
+// session keeps earning miles either way.
 func SessionOver24h(ctx context.Context, cfg *c.TripbotConfig, user string, sessionID uuid.UUID) error {
 	return record(ctx, cfg, Event{Username: user, Event: "session_over_24h", SessionID: sessionID})
 }

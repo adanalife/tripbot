@@ -8,11 +8,10 @@
 //
 // The same property means an idle account, or many, can farm the leaderboard,
 // and nothing in the chatters list tells a farm from a room of lurkers. That
-// residual is accepted. The defense is to bound it and make it visible, not
-// to block it: a session stops accruing after 24h (maxSessionDuration) and
-// records a session_over_24h event when it crosses, and an admin reviewing
-// presence hours flips a suspect account's is_bot or exclude_from_leaderboard
-// flag to take it off the board.
+// residual is accepted: miles keep accruing for as long as a session lasts. A
+// session reaching 24h records a session_over_24h event so long stays are
+// visible, and an admin can take an account off the board with its is_bot or
+// exclude_from_leaderboard flag.
 package users
 
 import (
@@ -90,15 +89,14 @@ type User struct {
 	// has already banked in the DB. sessionMiles subtracts it so the banked
 	// portion isn't also counted as still-in-flight.
 	milesCheckpointed float32 `gorm:"-"`
-	// overCapReported records that this session's session_over_24h event is
+	// longSessionReported records that this session's session_over_24h event is
 	// already written, so the checkpoint cron and logout emit it once.
-	overCapReported bool `gorm:"-"`
+	longSessionReported bool `gorm:"-"`
 }
 
-// maxSessionDuration caps how long one session accrues miles, matching the
-// 24h bound cmd/backfill-miles applies to the events-table recompute. Past it
-// the session keeps its miles but earns no more until the viewer's next login.
-const maxSessionDuration = 24 * time.Hour
+// longSessionDuration is the session length that records a session_over_24h
+// event. It has no effect on miles.
+const longSessionDuration = 24 * time.Hour
 
 // this is how long they have before they can guess again
 var guessCooldown = 3 * time.Minute
@@ -118,12 +116,11 @@ func (s *Sessions) sessionMiles(ctx context.Context, u User) float32 {
 	return s.inFlightMiles(live)
 }
 
-// inFlightMiles is the accrual of a session entry not yet banked in the DB,
-// with the session's duration capped at maxSessionDuration.
+// inFlightMiles is the accrual of a session entry not yet banked in the DB.
 // It reads nothing from the session map, so logout can apply it to the entry
 // it has already claimed.
 func (s *Sessions) inFlightMiles(live User) float32 {
-	sessionMiles := helpers.DurationToMiles(min(time.Since(live.LoggedIn), maxSessionDuration))
+	sessionMiles := helpers.DurationToMiles(time.Since(live.LoggedIn))
 	// give subscribers a miles bonus
 	if s.IsSubscriber(live) {
 		sessionMiles += s.sessionBonus(live)
@@ -158,7 +155,7 @@ func (s *Sessions) BonusMiles(u User) float32 {
 
 // sessionBonus is BonusMiles for a session entry the caller already holds.
 func (s *Sessions) sessionBonus(live User) float32 {
-	sessionMiles := helpers.DurationToMiles(min(time.Since(live.LoggedIn), maxSessionDuration))
+	sessionMiles := helpers.DurationToMiles(time.Since(live.LoggedIn))
 	tier := s.source.SubscriberTier(live.Username)
 	if tier < 1 {
 		tier = 1

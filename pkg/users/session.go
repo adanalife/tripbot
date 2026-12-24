@@ -327,9 +327,9 @@ func (s *Sessions) logout(ctx context.Context, username string) {
 // the copy, ones after it find no entry, and of two logouts racing for one
 // session (Shutdown against a reconcile tick) only the first closes it.
 func (s *Sessions) logoutAll(ctx context.Context, usernames []string) {
-	// a session that crossed the cap between checkpoints still reports it
+	// a session that crossed 24h between checkpoints still reports it
 	for _, username := range usernames {
-		s.reportOverCap(ctx, username)
+		s.reportLongSession(ctx, username)
 	}
 	s.mu.Lock()
 	claimed := make([]User, 0, len(usernames))
@@ -424,9 +424,7 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 	snapshot := s.sessionSnapshot()
 	inFlight := make(map[string]float32, len(snapshot))
 	for username, user := range snapshot {
-		// Ahead of the miles check: a capped session accrues nothing more, so
-		// it never reaches inFlight.
-		s.reportOverCap(ctx, username)
+		s.reportLongSession(ctx, username)
 		if miles := s.inFlightMiles(user); miles > 0 {
 			inFlight[username] = miles
 		}
@@ -456,17 +454,16 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 	_ = scoreboards.AddToScores(ctx, s.cfg.Platform, scoreboards.CurrentMilesScoreboard(), banked)
 }
 
-// reportOverCap writes the session_over_24h event the first time username's
-// session runs past maxSessionDuration. Known bots are skipped: they sit in
-// chat around the clock by design, and the event exists to surface the
-// accounts nobody has flagged yet.
-func (s *Sessions) reportOverCap(ctx context.Context, username string) {
+// reportLongSession writes the session_over_24h event the first time username's
+// session reaches longSessionDuration. Known bots are skipped: they sit in
+// chat around the clock by design.
+func (s *Sessions) reportLongSession(ctx context.Context, username string) {
 	s.mu.Lock()
 	live, ok := s.loggedIn[username]
-	due := ok && !live.IsBot && !live.overCapReported && time.Since(live.LoggedIn) >= maxSessionDuration
+	due := ok && !live.IsBot && !live.longSessionReported && time.Since(live.LoggedIn) >= longSessionDuration
 	var sessionID uuid.UUID
 	if due {
-		live.overCapReported = true
+		live.longSessionReported = true
 		sessionID = live.sessionID
 	}
 	s.mu.Unlock()
