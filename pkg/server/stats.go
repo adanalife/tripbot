@@ -114,6 +114,10 @@ LIMIT 1`
 // error against numbers that only grow.
 const lifetimeTTL = time.Hour
 
+// lifetimeGatherTimeout bounds the scans behind a gather, which do not end
+// with the request that started them.
+const lifetimeGatherTimeout = time.Minute
+
 // lifetimeStatsSource is the data seam the lifetime endpoint reads through,
 // overridable in tests so the cache is exercised without a DB.
 var lifetimeStatsSource = gatherLifetimeStats
@@ -138,7 +142,12 @@ func cachedLifetimeStats(ctx context.Context) (lifetimeStatsResponse, error) {
 	if !lifetimeCache.builtAt.IsZero() && time.Since(lifetimeCache.builtAt) < lifetimeTTL {
 		return lifetimeCache.stats, nil
 	}
-	stats, err := lifetimeStatsSource(ctx)
+	// Every later ask is served from this gather, so it outlives the one that
+	// started it: a caller that hangs up mid-scan would otherwise cancel the
+	// queries, and the next ask would start them over.
+	gatherCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lifetimeGatherTimeout)
+	defer cancel()
+	stats, err := lifetimeStatsSource(gatherCtx)
 	if err != nil {
 		return stats, err
 	}
