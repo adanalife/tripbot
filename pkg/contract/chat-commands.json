@@ -352,7 +352,8 @@
     {
       "trigger": "!miles",
       "aliases": [
-        "!points"
+        "!points",
+        "!watchtime"
       ],
       "requires_follow": true,
       "platforms": [

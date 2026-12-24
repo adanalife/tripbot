@@ -375,7 +375,7 @@ func TestRunCommand_MiddleHideStillHides(t *testing.T) {
 
 // A command this bot doesn't have is viewer traffic, not a fault, so it must
 // stay under Error — the level pkg/telemetry converts into a Sentry event.
-// !watchtime (a trigger from some other channel's bot) reached prod as an error
+// !lurk (a trigger from some other channel's bot) reached prod as an error
 // and minted its own Sentry issue. The command_refused event carries the "what
 // are people reaching for" signal instead.
 func TestRunCommand_UnknownCommandStaysBelowError(t *testing.T) {
@@ -388,19 +388,19 @@ func TestRunCommand_UnknownCommandStaysBelowError(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(restore)
 
-	app.runCommand(context.Background(), newAdminUser(), "!watchtime")
+	app.runCommand(context.Background(), newAdminUser(), "!lurk")
 
 	if strings.Contains(buf.String(), "level=ERROR") {
 		t.Errorf("unknown command logged at ERROR (reaches Sentry); log = %q", buf.String())
 	}
-	if !strings.Contains(buf.String(), "!watchtime") {
+	if !strings.Contains(buf.String(), "!lurk") {
 		t.Errorf("unknown command not logged at all; log = %q", buf.String())
 	}
 	if len(rec.Refusals) != 1 {
 		t.Fatalf("refusals = %d, want 1", len(rec.Refusals))
 	}
-	if got := rec.Refusals[0]; got.Reason != events.RefusedUnknown || got.Command != "!watchtime" {
-		t.Errorf("refusal = %+v, want command !watchtime reason %q", got, events.RefusedUnknown)
+	if got := rec.Refusals[0]; got.Reason != events.RefusedUnknown || got.Command != "!lurk" {
+		t.Errorf("refusal = %+v, want command !lurk reason %q", got, events.RefusedUnknown)
 	}
 }
 
@@ -457,7 +457,7 @@ func TestRunCommand_RefusalStampsAiringClip(t *testing.T) {
 	rec := &recordingEvents{}
 	app.Events = rec
 
-	app.runCommand(context.Background(), newAdminUser(), "!watchtime extra args")
+	app.runCommand(context.Background(), newAdminUser(), "!lurk extra args")
 
 	if len(rec.Refusals) != 1 {
 		t.Fatalf("refusals = %d, want 1", len(rec.Refusals))
@@ -635,7 +635,7 @@ func TestRunCommand_UnknownCommandRecordsNoRun(t *testing.T) {
 	rec := &recordingEvents{}
 	app.Events = rec
 
-	app.runCommand(context.Background(), newTestUser("viewer1"), "!watchtime")
+	app.runCommand(context.Background(), newTestUser("viewer1"), "!lurk")
 
 	if len(rec.Refusals) != 1 {
 		t.Fatalf("refusals = %d, want 1", len(rec.Refusals))
