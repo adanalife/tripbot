@@ -1,0 +1,1 @@
+Viewer commands have a standing cap of 60 a minute per platform, several times the busiest minute on record: past it, commands are dropped without a reply or an event row and chat is told once a minute to slow down. Mods and the broadcaster are exempt, and the `emergency.command_budget` switch still tightens the cap to 30.
