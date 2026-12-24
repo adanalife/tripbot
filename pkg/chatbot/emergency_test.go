@@ -111,13 +111,41 @@ func TestRunCommand_CommandBudgetSwitch(t *testing.T) {
 	var f floodGuard
 	now := time.Now()
 	for range channelBudget {
-		f.withinBudget(now)
+		f.withinBudget(now, channelBudget)
 	}
-	if f.withinBudget(now.Add(channelBudgetWindow - time.Second)) {
+	if f.withinBudget(now.Add(channelBudgetWindow-time.Second), channelBudget) {
 		t.Error("budget admitted a command inside a full window")
 	}
-	if !f.withinBudget(now.Add(channelBudgetWindow)) {
+	if !f.withinBudget(now.Add(channelBudgetWindow), channelBudget) {
 		t.Error("budget still full after the window rolled")
+	}
+}
+
+// With no switch on, the standing budget admits standingBudget viewer commands
+// a window, drops the rest with no event row, and tells chat once; mods still
+// run.
+func TestRunCommand_StandingBudget(t *testing.T) {
+	app := newTestApp(video.Video{})
+	chat := &recordingChat{}
+	rec := &recordingEvents{}
+	app.Chat, app.Events = chat, rec
+	app.Flags = &recordingFlags{}
+
+	for i := range standingBudget + 5 {
+		app.runCommand(context.Background(), newTestUser(fmt.Sprintf("viewer%d", i)), "!help")
+	}
+	app.runCommand(context.Background(), newTestUser("late"), "!nope")
+	app.runCommand(context.Background(), &users.User{Username: "amod", Moderator: true}, "!help")
+
+	// standingBudget replies, one notice, the mod's reply.
+	if len(chat.Says) != standingBudget+2 {
+		t.Errorf("says = %d, want %d", len(chat.Says), standingBudget+2)
+	}
+	if got := chat.Says[standingBudget]; got != slowDownMsg {
+		t.Errorf("first line past the budget = %q, want the slow-down notice", got)
+	}
+	if len(rec.Refusals) != 0 {
+		t.Errorf("refusals = %+v, want none", rec.Refusals)
 	}
 }
 
