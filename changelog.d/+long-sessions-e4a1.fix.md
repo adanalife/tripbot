@@ -1,1 +1,0 @@
-Viewer sessions of 24 hours or more now count in the rollups, the stats page's rank changes, visit insights and `backfill-miles`, instead of being dropped as missed logouts. Only old events with no session ID still use that rule.

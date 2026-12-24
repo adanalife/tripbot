@@ -9,6 +9,30 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.31.0] — 2026-12-24
+
+### Chatbot
+
+- Viewer rollups now track `real_miles` — the actual road miles the van drove during the clips each viewer watched, derived from the play timeline and per-clip distances. ([#1147](https://github.com/adanalife/tripbot/pull/1147))
+- New subscriber-only `!realmiles` (alias `!odometer`): how many real road miles the van drove during the clips you watched — completed sessions plus the current one, live. ([#1148](https://github.com/adanalife/tripbot/pull/1148))
+- A viewer session reaching 24 hours records a `session_over_24h` event, so long stays in chat are visible. Miles keep accruing as usual. ([#1578](https://github.com/adanalife/tripbot/pull/1578))
+- `!elevation` (alias `!altitude`) says how high above sea level the current spot is, in feet and meters. ([#1949](https://github.com/adanalife/tripbot/pull/1949))
+- `!watchtime` is an alias for `!miles`, the trigger viewers from other channels reach for. ([#1953](https://github.com/adanalife/tripbot/pull/1953))
+
+### Playout
+
+- commands.json now carries the playout playback subjects, the lastplayed record and the OBS reload, so playout and the console read them instead of spelling them by hand. ([#1955](https://github.com/adanalife/tripbot/pull/1955))
+
+### Fixes
+
+- Viewer sessions of 24 hours or more now count in the rollups, the stats page's rank changes, visit insights and `backfill-miles`, instead of being dropped as missed logouts. Only old events with no session ID still use that rule. ([#1578](https://github.com/adanalife/tripbot/pull/1578))
+- With the emergency command budget or per-user cooldown switched on, ordinary chat that happens to open with a bare alias ("hi everyone", "hey chat", "guess what") no longer spends them. Thirty viewers greeting a raid used the whole 30-a-minute budget, and every command after that was dropped unanswered. ([#1941](https://github.com/adanalife/tripbot/pull/1941))
+- The follower diff records a mass unfollow once a second read still shows it, instead of refusing the same drop every six hours and never reaching the follows behind it. ([#1943](https://github.com/adanalife/tripbot/pull/1943))
+- Chatter the bare "guess" alias catches ("guess what, I'm back") no longer gets the "I recently told you the answer" refusal or a recorded cooldown refusal after a reveal. ([#1944](https://github.com/adanalife/tripbot/pull/1944))
+- A radio station that is down or sends no song metadata costs one fetch per 30 s, not one 5 s fetch per `!song` and console poll, each waiting on the one before. ([#1945](https://github.com/adanalife/tripbot/pull/1945))
+- A chat ignore list that fails to load at boot is retried each minute, instead of leaving every ignored viewer answered until the next restart. ([#1946](https://github.com/adanalife/tripbot/pull/1946))
+- The map's full-route read finishes and is cached even when the caller that started it hangs up, instead of being canceled and started over. ([#1948](https://github.com/adanalife/tripbot/pull/1948))
+
 ## [v6.30.0] — 2026-12-23
 
 ### Chatbot

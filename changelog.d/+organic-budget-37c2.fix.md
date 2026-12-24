@@ -1,1 +1,0 @@
-With the emergency command budget or per-user cooldown switched on, ordinary chat that happens to open with a bare alias ("hi everyone", "hey chat", "guess what") no longer spends them. Thirty viewers greeting a raid used the whole 30-a-minute budget, and every command after that was dropped unanswered.
