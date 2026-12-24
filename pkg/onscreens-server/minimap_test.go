@@ -58,7 +58,7 @@ func locationMsg(body string) *nats.Msg {
 const moabUpdate = `{"state":"Utah","lat":38.5733,"lng":-109.5498}`
 
 func TestMinimapStaysHiddenUntilSwitchedOn(t *testing.T) {
-	s := newTestServer(t) // twitch: off by default, a map would spoil !guess
+	s := newTestServer(t)
 	s.handleLocationUpdate(locationMsg(moabUpdate))
 	if s.Minimap.IsShowing() {
 		t.Fatal("minimap showed on twitch without a minimap.show")
@@ -80,14 +80,12 @@ func TestMinimapStaysHiddenUntilSwitchedOn(t *testing.T) {
 	}
 }
 
-func TestMinimapDefaultsOnWhereChatCantAsk(t *testing.T) {
-	for platform, want := range map[string]bool{
-		platformTwitch: false, platformTikTok: true, platformInstagram: true,
-	} {
-		s := New(Config{Conf: rotatorConf(platform, true)})
+func TestMinimapStartsOffOnEveryPlatform(t *testing.T) {
+	for _, platform := range []string{platformTwitch, platformYouTube, platformTikTok, platformInstagram} {
+		s := New(Config{Conf: rotatorConf(platform, false)})
 		s.handleLocationUpdate(locationMsg(moabUpdate))
-		if got := s.Minimap.IsShowing(); got != want {
-			t.Errorf("%s: showing = %v, want %v", platform, got, want)
+		if s.Minimap.IsShowing() {
+			t.Errorf("%s: the minimap showed without a minimap.show", platform)
 		}
 		_ = s.Shutdown(t.Context())
 	}

@@ -70,7 +70,8 @@ type Server struct {
 	middleExpiryMu sync.Mutex
 	middleExpiry   *time.Timer
 
-	// minimapOn is whether the minimap may show, and minimapFix the last
+	// minimapOn is whether the minimap may show: off on every platform until a
+	// minimap.show, so only the operator puts it on air. minimapFix is the last
 	// position the location feed reported (nil before the first, or once the
 	// footage leaves the map).
 	minimapMu  sync.Mutex
@@ -107,10 +108,6 @@ func New(cfg Config) *Server {
 		Timewarp:     newTimewarp(),
 		left:         left,
 		right:        right,
-		// On by default exactly where the corners stop advertising commands:
-		// nobody there can ask !location, and there is no !guess for a map to
-		// give away. Everywhere else it waits for a minimap.show.
-		minimapOn: left.promoMode(),
 	}
 }
 
