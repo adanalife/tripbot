@@ -595,7 +595,10 @@ func (a *App) runCommand(ctx context.Context, user *users.User, message string) 
 	if cmd == nil && !strings.HasPrefix(command, "!") {
 		return
 	}
-	if !mod && !a.admitCommand(ctx, user.Username, time.Now()) {
+	// Nor does chat the bot merely answers ("hi everyone", "guess what"): a
+	// room saying hello to a raid must not use up the budget its commands need.
+	addressed := cmd == nil || strings.HasPrefix(typed, "!")
+	if !mod && addressed && !a.admitCommand(ctx, user.Username, time.Now()) {
 		return
 	}
 	if !mod && a.emergency(ctx, noRepliesFlagKey) {

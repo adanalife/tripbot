@@ -48,6 +48,29 @@ func TestReveal_StartsTheGuessCooldown(t *testing.T) {
 	}
 }
 
+// The bare "guess" alias catches chatter. Inside the cooldown it still gets the
+// usage line, not the cooldown refusal, and no refusal is recorded.
+func TestGuess_ChatterInsideTheCooldownIsNotRefused(t *testing.T) {
+	settleWarpClock(t)
+	app := newTestApp(newTestVideo("Colorado", 39.5, -105.0, time.Now()))
+	app.Sessions = &recordingSessions{}
+	rec := &recordingEvents{}
+	app.Events = rec
+	out, _ := captureSay(t, app)
+	viewer := newTestUser("viewer1")
+
+	app.stateCmd(context.Background(), viewer, nil)
+	out()
+
+	app.guessCmd(context.Background(), viewer, []string{"what,", "I'm", "back"})
+	if got := out(); !strings.Contains(got, "not a state I know") {
+		t.Errorf("chatter after !state: got %q, want the usage line", got)
+	}
+	if len(rec.Refusals) != 0 || len(rec.Guesses) != 0 {
+		t.Errorf("refusals = %+v, guesses = %+v, want neither", rec.Refusals, rec.Guesses)
+	}
+}
+
 // The held count rides on one alert only: the next alert in the same window
 // starts from zero, so a burst isn't re-reported on every later post.
 func TestReportAlert_HeldCountIsReportedOnce(t *testing.T) {

@@ -464,3 +464,36 @@ func TestCorpusStatsHandler_EmptyDataShape(t *testing.T) {
 		t.Errorf("status = %d, body = %s, want 200 {\"corpora\":[]}", rec.Code, rec.Body.String())
 	}
 }
+
+// A caller that hangs up mid-read must not take the build with it: the read
+// goes on, and the next ask is served from the cache instead of starting over.
+func TestMapCorpusHandler_ABuildOutlivesTheAskThatStartedIt(t *testing.T) {
+	reads := 0
+	saved := corpusRoute
+	t.Cleanup(func() { corpusRoute = saved; resetCorpusCache() })
+	corpusRoute = func(ctx context.Context) []video.RoutePoint {
+		reads++
+		if ctx.Err() != nil {
+			return nil // what CorpusRoute returns for a canceled query
+		}
+		if _, bounded := ctx.Deadline(); !bounded {
+			t.Error("the build's read has no deadline")
+		}
+		return trusted([][2]float64{{41.5, -110.2}, {41.6, -110.3}})
+	}
+	resetCorpusCache()
+
+	gone, hangUp := context.WithCancel(context.Background())
+	hangUp()
+	req := httptest.NewRequest(http.MethodGet, "/admin/map/corpus", nil).WithContext(gone)
+	mapCorpusHandler(httptest.NewRecorder(), req)
+
+	rec := httptest.NewRecorder()
+	mapCorpusHandler(rec, httptest.NewRequest(http.MethodGet, "/admin/map/corpus", nil))
+	if reads != 1 {
+		t.Errorf("corpus read %d times, want 1: the hung-up ask's build should have been kept", reads)
+	}
+	if rec.Body.String() == "[]" {
+		t.Error("the ask after a hung-up one got an empty route")
+	}
+}
