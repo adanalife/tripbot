@@ -5,8 +5,9 @@
 // user's login events with their logout events and summing the session
 // durations, the same pairing pkg/rollups uses. A login pairs with the logout
 // carrying its session_id; legacy rows from before session_id existed pair by
-// row number. Sessions longer than 24 hours are dropped to exclude cases where
-// a logout was missed across a server restart.
+// row number, and a legacy pair of 24 hours or more is dropped to exclude cases
+// where a logout was missed across a server restart. A shared session_id proves
+// the pair, so those count at any length.
 //
 // Bots (users.is_bot = true) are always excluded — they accumulate events
 // continuously but should never appear on the leaderboard.
@@ -78,6 +79,7 @@ pairs AS (
     SELECT l.platform, l.username, l.login_time, lo.logout_time
     FROM login_rn l
     JOIN logout_rn lo ON lo.platform = l.platform AND lo.username = l.username AND lo.rn = l.rn
+    WHERE lo.logout_time - l.login_time < interval '24 hours'
     UNION ALL
     SELECT platform, username, login_time, logout_time FROM keyed
 ),
@@ -86,7 +88,6 @@ sessions AS (
            EXTRACT(EPOCH FROM (logout_time - login_time)) / 60.0 AS minutes
     FROM pairs
     WHERE logout_time > login_time
-      AND EXTRACT(EPOCH FROM (logout_time - login_time)) / 3600.0 < 24
 ),
 computed AS (
     SELECT platform, username, SUM(0.1 * minutes / 3.0)::real AS miles

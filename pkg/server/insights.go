@@ -1140,8 +1140,7 @@ type sessionInsightsResponse struct {
 // and its length in minutes. Both sides are windowed, as orphanedSessionsSQL
 // does it: a logout for a login in the window can only be at or after the
 // window's start. Logins with no logout (an ungraceful exit, or a viewer still
-// here) and pairs over 24h (missed logouts, the rollups' rule) are left out
-// rather than guessed at. The all-zero UUID is what a row without a session
+// here) are left out rather than guessed at. The all-zero UUID is what a row without a session
 // writes. Shared by sessionsSQL and playbackDailySQL.
 const visitsCTE = `visits AS (
     SELECT l.platform,
@@ -1158,7 +1157,6 @@ const visitsCTE = `visits AS (
       AND l.date_created >= @since
       AND u.is_bot = false
       AND o.date_created >= l.date_created
-      AND o.date_created - l.date_created <= interval '24 hours'
 )`
 
 // sessionsSQL summarizes the visits per platform.

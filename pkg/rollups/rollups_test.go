@@ -223,7 +223,7 @@ func TestReconcile_OrphanedLoginDoesNotShiftLaterSessions(t *testing.T) {
 	}
 }
 
-func TestReconcile_DropsSessionsOverTwentyFourHours(t *testing.T) {
+func TestReconcile_DropsLegacySessionsOverTwentyFourHours(t *testing.T) {
 	db := testdb.New(t)
 	parkWatermark(t, db)
 
@@ -240,6 +240,20 @@ func TestReconcile_DropsSessionsOverTwentyFourHours(t *testing.T) {
 	if got.SessionCount != 2 {
 		t.Errorf("session_count: got %d, want 2", got.SessionCount)
 	}
+}
+
+// A shared session_id proves the pair, so a stay past 24h counts in full.
+func TestReconcile_CountsKeyedSessionsOverTwentyFourHours(t *testing.T) {
+	db := testdb.New(t)
+	parkWatermark(t, db)
+
+	id := uuid.New()
+	addKeyedEvent(t, db, "long_stay", "login", id, base)
+	addKeyedEvent(t, db, "long_stay", "logout", id, base.Add(30*time.Hour))
+
+	Reconcile(context.Background(), testConf)
+
+	closeTo(t, "events_miles", getRollup(t, db, "twitch", "long_stay").EventsMiles, 60.0)
 }
 
 func TestReconcile_ExcludesPre2000SentinelFromSeenTimes(t *testing.T) {
@@ -617,7 +631,7 @@ func TestMilesGainedMatchesReconcile(t *testing.T) {
 	key("logout", base.Add(45*time.Minute), s1, 1.5)
 	key("logout", base.Add(50*time.Minute), s1, nil) // doubled logout: MIN wins
 	key("login", base.Add(2*time.Hour), s2, nil)
-	key("logout", base.Add(27*time.Hour), s2, nil) // over the cap: dropped by both
+	key("logout", base.Add(27*time.Hour), s2, nil) // 25h: counted by both
 	key("login", base.Add(30*time.Hour), s3, nil)
 	key("logout", base.Add(31*time.Hour), s3, nil)
 	addEvent(t, db, "twitch", "drift", "correction", base.Add(32*time.Hour), -0.5)
@@ -631,7 +645,7 @@ func TestMilesGainedMatchesReconcile(t *testing.T) {
 		t.Fatalf("MilesGained: %v", err)
 	}
 	closeTo(t, "MilesGained vs events_miles + extra_miles", got["drift"], r.EventsMiles+r.ExtraMiles)
-	closeTo(t, "fixture total", got["drift"], 1.5+2.0+1.5-0.5)
+	closeTo(t, "fixture total", got["drift"], 1.5+50.0+2.0+1.5-0.5)
 }
 
 // A play cut short credits only the share of the clip that aired: measured

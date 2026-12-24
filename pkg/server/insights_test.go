@@ -1269,14 +1269,12 @@ func TestSessionInsightsHandler_Aggregates(t *testing.T) {
 		}
 		seedSession(t, db, "twitch", who, day.Add(time.Duration(i)*time.Hour), m)
 	}
-	// Left out: a bot's visit, an open login, a 26h missed logout, and a visit
-	// older than the window.
+	// Left out: a bot's visit, an open login, and a visit older than the window.
 	seedSession(t, db, "twitch", "ses_bot", day, 500)
 	seedSession(t, db, "twitch", "ses_alice", day, -1)
-	seedSession(t, db, "twitch", "ses_bob", day.Add(-3*24*time.Hour), 26*60)
 	seedSession(t, db, "twitch", "ses_alice", time.Now().Add(-10*24*time.Hour), 45)
-	// A second platform keeps its own row.
-	seedSession(t, db, "youtube", "ses_yt", day, 30)
+	// A second platform keeps its own row, and a visit past 24h counts.
+	seedSession(t, db, "youtube", "ses_yt", day.Add(-3*24*time.Hour), 26*60)
 
 	rec := insightsGET(t, "/api/insights/sessions", sessionInsightsHandler)
 	if rec.Code != http.StatusOK {
@@ -1289,8 +1287,8 @@ func TestSessionInsightsHandler_Aggregates(t *testing.T) {
 	want := sessionInsightsResponse{Days: 7, Platforms: []sessionStats{
 		{Platform: "twitch", Sessions: 5, MedianMinutes: 20, MeanMinutes: 54.4, P90Minutes: 132,
 			Under5m: 1, Under30m: 2, Under2h: 1, TwoHoursUp: 1},
-		{Platform: "youtube", Sessions: 1, MedianMinutes: 30, MeanMinutes: 30, P90Minutes: 30,
-			Under2h: 1},
+		{Platform: "youtube", Sessions: 1, MedianMinutes: 1560, MeanMinutes: 1560, P90Minutes: 1560,
+			TwoHoursUp: 1},
 	}}
 	if !slices.Equal(got.Platforms, want.Platforms) || got.Days != want.Days {
 		t.Errorf("got  %+v\nwant %+v", got, want)

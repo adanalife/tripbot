@@ -33,7 +33,8 @@ func TestMilesGained(t *testing.T) {
 		{"open session from before the boundary counts to until", []ev{{"login", -time.Hour, 1, 0}}, 4.0},
 		{"open session inside the window counts from login", []ev{{"login", 90 * time.Minute, 1, 0}}, 1.0},
 		{"superseded unpaired login pairs with nothing", []ev{{"login", 0, 1, 0}, {"login", 60 * time.Minute, 2, 0}, {"logout", 90 * time.Minute, 2, 0}}, 1.0},
-		{"session over the cap is dropped", []ev{{"login", -23 * time.Hour, 1, 0}, {"logout", 90 * time.Minute, 1, 0}}, 0},
+		{"closed session over 24h counts its part in the window", []ev{{"login", -70 * time.Hour, 1, 0}, {"logout", 90 * time.Minute, 1, 0}}, 3.0},
+		{"open login over 24h reads as a crash", []ev{{"login", -23 * time.Hour, 1, 0}}, 0},
 		{"nothing in the window", []ev{{"login", -2 * time.Hour, 1, 0}, {"logout", -time.Hour, 1, 0}}, 0},
 		{"bonus and corrections inside the window", []ev{
 			{"login", 0, 1, 0}, {"logout", 30 * time.Minute, 1, 2.5},
