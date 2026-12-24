@@ -1,6 +1,6 @@
 {
-  "_comment": "Generated from pkg/onscreens-events via `go generate ./pkg/contract` — do not hand-edit. The NATS onscreens-command subject + envelope registry that tripbot and the admin console publish and onscreens-server consumes; payload schemas are JSON Schema (draft 2020-12).",
-  "subject_pattern": "tripbot.{env}.onscreens.{overlay}.{verb}.{platform}",
+  "_comment": "Generated from pkg/onscreens-events, pkg/playout-events and pkg/obs-events via `go generate ./pkg/contract` — do not hand-edit. The NATS command subject + envelope registry: the onscreens commands tripbot and the admin console publish and onscreens-server consumes, the playback commands playout consumes with the lastplayed record it keeps, and the OBS reload tripbot consumes; payload schemas are JSON Schema (draft 2020-12).",
+  "subject_pattern": "tripbot.{env}.{domain}.{verb}.{platform}",
   "subjects": {
     "middle_show": {
       "subject": "tripbot.{env}.onscreens.middle.show.{platform}",
@@ -463,6 +463,173 @@
           "emitted_at",
           "left",
           "right"
+        ]
+      }
+    },
+    "playout_play_random": {
+      "subject": "tripbot.{env}.playout.play.random.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "Command",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "emitted_at"
+        ]
+      }
+    },
+    "playout_play_file": {
+      "subject": "tripbot.{env}.playout.play.file.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "PlayFile",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "file"
+        ]
+      }
+    },
+    "playout_play_at": {
+      "subject": "tripbot.{env}.playout.play.at.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "PlayFileAt",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "file": {
+            "type": "string"
+          },
+          "position_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "file"
+        ]
+      }
+    },
+    "playout_skip": {
+      "subject": "tripbot.{env}.playout.skip.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "PlayoutSkip",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "n": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "n"
+        ]
+      }
+    },
+    "playout_back": {
+      "subject": "tripbot.{env}.playout.back.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "PlayoutBack",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "n": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "n"
+        ]
+      }
+    },
+    "playout_seek": {
+      "subject": "tripbot.{env}.playout.seek.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "PlayoutSeek",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delta_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "delta_ms"
+        ]
+      }
+    },
+    "playout_lastplayed": {
+      "subject": "tripbot.{env}.playout.lastplayed.{platform}",
+      "wildcard": "tripbot.{env}.playout.lastplayed.*",
+      "transport": "jetstream",
+      "stream": "TRIPBOT_PLAYOUT_LASTPLAYED",
+      "schema": {
+        "type": "object",
+        "title": "LastPlayed",
+        "properties": {
+          "emitted_at": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "position_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "file"
+        ]
+      }
+    },
+    "obs_refresh": {
+      "subject": "tripbot.{env}.obs.refresh.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "Command",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "emitted_at"
         ]
       }
     }

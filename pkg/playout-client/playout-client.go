@@ -95,11 +95,6 @@ func (c *Client) CurrentlyPlaying(ctx context.Context) (string, error) {
 	return response, nil
 }
 
-// lastPlayedStream is the JetStream last-value cache playout publishes its
-// now-playing state to. playout declares it; this side only reads, and a
-// reader that finds it missing degrades to its own fallback.
-const lastPlayedStream = "TRIPBOT_PLAYOUT_LASTPLAYED"
-
 // lastPlayedStaleAfter is how old a position report may be and still be worth
 // advancing by wall clock. playout ticks every 5 s, so past this it has stopped
 // reporting and extrapolating would be inventing a position for a stream that
@@ -116,9 +111,9 @@ func (c *Client) Playhead(ctx context.Context) (file string, pos time.Duration, 
 	if js == nil {
 		return "", 0, false
 	}
-	stream, err := js.Stream(ctx, lastPlayedStream)
+	stream, err := js.Stream(ctx, ve.LastPlayedStream)
 	if err != nil {
-		slog.DebugContext(ctx, "lastplayed stream lookup failed", "err", err, "stream", lastPlayedStream)
+		slog.DebugContext(ctx, "lastplayed stream lookup failed", "err", err, "stream", ve.LastPlayedStream)
 		return "", 0, false
 	}
 	subj := ve.LastPlayedSubject(c.env, c.platform)
