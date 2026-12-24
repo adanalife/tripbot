@@ -48,6 +48,24 @@ func TestLifetimeStatsHandler_CachesTheGatheredStats(t *testing.T) {
 	}
 }
 
+// Every later ask is served from the gather, so a caller hanging up must not
+// cancel it.
+func TestCachedLifetimeStats_OutlivesTheCallerThatStartedIt(t *testing.T) {
+	saved := lifetimeStatsSource
+	t.Cleanup(func() { lifetimeStatsSource = saved; resetLifetimeCache() })
+	lifetimeStatsSource = func(ctx context.Context) (lifetimeStatsResponse, error) {
+		return lifetimeStatsResponse{EventsTotal: 7}, ctx.Err()
+	}
+	resetLifetimeCache()
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	got, err := cachedLifetimeStats(gone)
+	if err != nil || got.EventsTotal != 7 {
+		t.Errorf("cachedLifetimeStats under a canceled caller = %+v, %v; want the gathered stats", got, err)
+	}
+}
+
 // A failed gather must not be cached, or one DB blip pins a 500 for the whole
 // TTL.
 func TestLifetimeStatsHandler_ErrorIsNotCached(t *testing.T) {
