@@ -649,7 +649,7 @@ func TestRunCommand_UnknownCommandRecordsNoRun(t *testing.T) {
 // already committed to running it. The refusal mark is what keeps the one-row
 // invariant there: the attempt records the cooldown refusal and no run.
 func TestRunCommand_CooldownRefusalRecordsNoRun(t *testing.T) {
-	app := newTestApp(video.Video{})
+	app := newTestApp(newTestVideo("Colorado", 39.5, -105.0, time.Now()))
 	rec := &recordingEvents{}
 	app.Events = rec
 
