@@ -23,11 +23,11 @@ type Variable struct {
 // Token is the variable as it's written in copy.
 func (v Variable) Token() string { return "$" + v.Name }
 
-// variables is the substitutable set, in the order the console lists them.
-// Everything here comes off the location feed tripbot publishes for the playing
-// clip (pkg/locationfeed → the location.update subject), so adding one means
-// adding a field there too — a name with nothing feeding it would validate at
-// save time and then never render.
+// variables is the substitutable set, in the order the console lists them. The
+// clip's own data comes off the location feed (pkg/locationfeed → the
+// location.update subject); anything else is published by name on the
+// rotator.var subject. Either way, adding one means adding its producer too — a
+// name with nothing feeding it would validate at save time and then never render.
 var variables = []Variable{
 	{
 		Name:        "location",
@@ -53,6 +53,11 @@ var variables = []Variable{
 		Name:        "sunset",
 		Description: "sunset that day at that spot, in local time",
 		Example:     "10:42 PM",
+	},
+	{
+		Name:        "miles_leader",
+		Description: "the viewer leading this month's miles board (Twitch only)",
+		Example:     "a_twenty_five_char_viewer",
 	},
 }
 

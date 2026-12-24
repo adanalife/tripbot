@@ -106,6 +106,22 @@ type LocationData struct {
 	Lng      float64 `json:"lng"`
 }
 
+// RotatorVar is the payload for the rotator.var subject: one named value a
+// rotator line can embed as $name, from whichever producer knows it. The clip's
+// own data travels on location.update; this carries everything else (who leads
+// the month's miles, say), one name per message so each producer publishes on
+// its own cadence.
+//
+// TTLSeconds is how long the value stays eligible without being republished —
+// the producer knows how quickly its answer goes stale. An empty Value clears
+// the name at once, which is how a producer withdraws what it said.
+type RotatorVar struct {
+	Envelope
+	Name       string `json:"name"`
+	Value      string `json:"value"`
+	TTLSeconds int    `json:"ttl_seconds"`
+}
+
 // RotatorConfig is the payload for the rotator.config subject: the full
 // corner-rotator copy for one platform, as edited in the admin console and
 // stored in Postgres. It replaces the receiving server's pools wholesale rather

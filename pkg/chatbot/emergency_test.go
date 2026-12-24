@@ -263,3 +263,30 @@ func TestRunCommand_BareWordChatSpendsNoBudgetOrCooldown(t *testing.T) {
 		t.Errorf("!help after %d greetings got %d replies, want 1", channelBudget, len(chat.Says)-before)
 	}
 }
+
+// $miles_leader names the top of the month's board, and is withdrawn (an empty
+// value) when the board is empty or the no-names switch is on.
+func TestPublishMilesLeader(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rows    [][]string
+		noNames bool
+		want    string
+	}{
+		{"leader", [][]string{{"viewer", "12.3"}}, false, `SetRotatorVar("miles_leader", "viewer")`},
+		{"empty board", nil, false, `SetRotatorVar("miles_leader", "")`},
+		{"no-names", [][]string{{"viewer", "12.3"}}, true, `SetRotatorVar("miles_leader", "")`},
+	} {
+		app := newTestApp(video.Video{})
+		overlay := &recordingOnscreens{}
+		app.Onscreens = overlay
+		app.Scoreboards = &recordingScoreboards{Miles: tc.rows}
+		app.Flags = &recordingFlags{Set: map[string]bool{noNamesFlagKey: tc.noNames}}
+
+		app.PublishMilesLeader(context.Background())
+
+		if fmt.Sprint(overlay.Calls) != fmt.Sprint([]string{tc.want}) {
+			t.Errorf("%s: overlay = %v, want [%s]", tc.name, overlay.Calls, tc.want)
+		}
+	}
+}

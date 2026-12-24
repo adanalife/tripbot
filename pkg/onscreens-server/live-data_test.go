@@ -133,3 +133,31 @@ func TestRareLineSkipsWhenUnresolved(t *testing.T) {
 		}
 	}
 }
+
+// A named value is eligible until its own TTL runs out, merges with the clip
+// data, and an empty value withdraws it at once.
+func TestRotatorVarsMergeNamedValuesUntilTheyExpire(t *testing.T) {
+	now := time.Now()
+	stageClipData(t, clipVars, now)
+	t.Cleanup(func() { liveVars.set("miles_leader", "", 0, now) })
+
+	liveVars.set("miles_leader", "dana", 15*time.Minute, now)
+	got := rotatorVars(now.Add(time.Minute))
+	if got["miles_leader"] != "dana" || got["location"] != "Moab, Utah" {
+		t.Errorf("fresh vars = %v, want the leader beside the clip data", got)
+	}
+	// Past the clip TTL but inside the leader's: each expires on its own clock.
+	got = rotatorVars(now.Add(10 * time.Minute))
+	if got["miles_leader"] != "dana" || got["location"] != "" {
+		t.Errorf("vars at +10m = %v, want the leader alone", got)
+	}
+	if got = rotatorVars(now.Add(15 * time.Minute)); got["miles_leader"] != "" {
+		t.Errorf("vars at the TTL = %v, want the leader gone", got)
+	}
+
+	liveVars.set("miles_leader", "dana", 15*time.Minute, now)
+	liveVars.set("miles_leader", "", 15*time.Minute, now)
+	if got = rotatorVars(now); got["miles_leader"] != "" {
+		t.Errorf("after an empty value = %v, want the leader withdrawn", got)
+	}
+}

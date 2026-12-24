@@ -2,6 +2,7 @@ package chatbot
 
 import (
 	"context"
+	"time"
 
 	onscreensClient "github.com/adanalife/tripbot/pkg/onscreens-client"
 )
@@ -16,6 +17,7 @@ type Onscreens interface {
 	ShowTimewarp(ctx context.Context, username string, noBackground bool) error
 	ShowReply(ctx context.Context, username, msg string) error
 	ShowWeather(ctx context.Context) error
+	SetRotatorVar(ctx context.Context, name, value string, ttl time.Duration) error
 }
 
 // showNamedBoard puts a leaderboard of viewer names on the overlay unless the
@@ -56,4 +58,26 @@ func (r realOnscreens) ShowReply(ctx context.Context, username, msg string) erro
 }
 func (r realOnscreens) ShowWeather(ctx context.Context) error {
 	return r.c.ShowWeather(ctx)
+}
+func (r realOnscreens) SetRotatorVar(ctx context.Context, name, value string, ttl time.Duration) error {
+	return r.c.SetRotatorVar(ctx, name, value, ttl)
+}
+
+// milesLeaderTTL outlives three of the job's five-minute ticks, so one missed
+// publish doesn't drop the line and a dead bot stops naming a leader within the
+// quarter hour.
+const milesLeaderTTL = 15 * time.Minute
+
+// PublishMilesLeader is the periodic job behind the rotators' $miles_leader: it
+// publishes whoever tops this month's miles board. An empty board, or the
+// no-names switch, publishes an empty value instead — which withdraws the name
+// at once rather than leaving it on screen until it expires.
+func (a *App) PublishMilesLeader(ctx context.Context) {
+	leader := ""
+	if !a.emergency(ctx, noNamesFlagKey) {
+		if rows := a.Scoreboards.TopMiles(ctx, 1); len(rows) > 0 && len(rows[0]) > 0 {
+			leader = rows[0][0]
+		}
+	}
+	a.Onscreens.SetRotatorVar(ctx, "miles_leader", leader, milesLeaderTTL)
 }

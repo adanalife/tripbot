@@ -109,3 +109,10 @@ func WeatherShowSubject(env, platform string) string {
 func LocationUpdateSubject(env, platform string) string {
 	return subject(env, platform, "location", "update")
 }
+
+// RotatorVarSubject carries one named rotator $variable value that doesn't come
+// off the playing clip (see RotatorVar). A periodic data feed like
+// location.update, not a one-shot command.
+func RotatorVarSubject(env, platform string) string {
+	return subject(env, platform, "rotator", "var")
+}
