@@ -24,13 +24,11 @@ import (
 // not the intuitive "close to 0" range.
 const (
 	// findEmbedTimeout bounds the NATS request to the embed responder. A warm
-	// responder embeds a query in about 2 s and a cold one in a little over 3;
-	// the request runs inside the serial chat loop, so the bound is also how
-	// long a stuck responder can stall every other command.
+	// responder embeds a query in about 2 s and a cold one in a little over 3.
 	findEmbedTimeout = 5 * time.Second
 	// findCooldown is the shortest gap between two !find searches,
 	// channel-wide. A hit also warps, but a miss doesn't, and each search
-	// holds the chat loop for the couple of seconds its embed takes.
+	// costs the embed responder a couple of seconds.
 	findCooldown = 5 * time.Second
 	// findCandidatePool is how many nearest frames the pgvector search returns.
 	// !find jumps to a random distinct moment among them (below the ceiling)
@@ -324,12 +322,12 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 
 	// The search runs off the chat loop, which handles one message at a time:
 	// held here, every message behind this one would wait out the embed.
-	a.finds.Go(func() { a.searchAndJump(ctx, user.Username, query) })
+	a.finds.Go(func() { a.searchAndJump(ctx, user, query) })
 }
 
 // searchAndJump is the slow half of !find: the search, then the verdict in
 // chat and the jump.
-func (a *App) searchAndJump(ctx context.Context, username, query string) {
+func (a *App) searchAndJump(ctx context.Context, user *users.User, query string) {
 	hit, err := a.findHit(ctx, query)
 	if errors.Is(err, errFindMiss) {
 		a.Reply(ctx, "Couldn't find anything like that 😔")
@@ -340,12 +338,18 @@ func (a *App) searchAndJump(ctx context.Context, username, query string) {
 		return
 	}
 
+	// The cooldown findCmd checked is seconds old by now: another jump may
+	// have landed during the search, and jumping again would cut its overlay.
+	if a.warpCoolingDown(ctx, user) {
+		return
+	}
+
 	// Don't name the state — a viewer can still guess where this is. Nor the
 	// query: a reply carrying viewer text lets anyone put words in the bot's
 	// mouth, on the broadcast itself on TikTok and Instagram.
 	a.Reply(ctx, "Found it! Jumping there...")
 
-	if err := a.jumpToHit(ctx, username, hit); err != nil {
+	if err := a.jumpToHit(ctx, user.Username, hit); err != nil {
 		a.Reply(ctx, "Found it, but couldn't jump there — sorry!")
 	}
 }

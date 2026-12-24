@@ -1,0 +1,1 @@
+`!find` checks the warp cooldown again when its search returns. A `!timewarp` or a second `!find` that landed while the search ran keeps its overlay, and the viewer is told to wait instead of the playhead being cut twice within a second.
