@@ -244,6 +244,33 @@ func TestMapCorpusHandler_CachesTheBuiltRoute(t *testing.T) {
 	}
 }
 
+// The hourly rebuild failing must not blank a route the map already had.
+func TestMapCorpusHandler_AFailedRefreshServesThePreviousRoute(t *testing.T) {
+	pts := trusted([][2]float64{{41.5, -110.2}, {41.6, -110.3}})
+	saved := corpusRoute
+	t.Cleanup(func() { corpusRoute = saved; resetCorpusCache() })
+	corpusRoute = func(context.Context) []video.RoutePoint { return pts }
+	resetCorpusCache()
+
+	get := func() string {
+		rec := httptest.NewRecorder()
+		mapCorpusHandler(rec, httptest.NewRequest(http.MethodGet, "/admin/map/corpus", nil))
+		return rec.Body.String()
+	}
+	built := get()
+	if !strings.Contains(built, "41.5") {
+		t.Fatalf("body = %s, want the built route", built)
+	}
+
+	pts = nil
+	corpusCache.Lock()
+	corpusCache.builtAt = time.Now().Add(-2 * corpusTTL)
+	corpusCache.Unlock()
+	if got := get(); got != built {
+		t.Errorf("body after a failed refresh = %s, want the previous route %s", got, built)
+	}
+}
+
 // A failed read must not be cached, or one DB blip pins an empty overlay for
 // the whole TTL.
 func TestMapCorpusHandler_EmptyRouteIsNotCached(t *testing.T) {
