@@ -9,6 +9,26 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.32.0] — 2026-12-24
+
+### Chatbot
+
+- **`!similar` asks "seen this before?"** — it jumps to a moment from another day that looks like the one on screen (aliases `!seenthis`, `!lookalike`, `!dejavu`). The frame on screen is the query, so there is no model hop; followers can run it, on the same 20-second playback rate-limit as `!find`. ([#1693](https://github.com/adanalife/tripbot/pull/1693))
+- Viewer commands have a standing cap of 60 a minute per platform, several times the busiest minute on record: past it, commands are dropped without a reply or an event row and chat is told once a minute to slow down. Mods and the broadcaster are exempt, and the `emergency.command_budget` switch still tightens the cap to 30. ([#1952](https://github.com/adanalife/tripbot/pull/1952))
+
+### Onscreens
+
+- Rotator lines can name the viewer leading the month's miles with `$miles_leader`, carried on a general `rotator.var` subject any producer can publish a named value to. ([#1954](https://github.com/adanalife/tripbot/pull/1954))
+- The right corner rotator points Facebook, TikTok and Instagram viewers at the YouTube stream: "Now available on `!youtube`" where the bot can answer, and the channel by name ("YouTube: @adanalife_") in the promo pool shown where it cannot. Not on Twitch or on YouTube itself. A platform whose rotator copy has been edited in the console keeps its stored copy. ([#1957](https://github.com/adanalife/tripbot/pull/1957))
+- The minimap shows on production, and only while the console's `map on` has it switched on. ([#1961](https://github.com/adanalife/tripbot/pull/1961))
+
+### Fixes
+
+- `!realmiles` stays quiet when replies are switched off, and its answer threads under the message that asked. ([#1956](https://github.com/adanalife/tripbot/pull/1956))
+- A clip change read while the database is failing keeps the previous clip and is read again on the next tick, instead of announcing an empty video for the whole clip. ([#1958](https://github.com/adanalife/tripbot/pull/1958))
+- The lifetime stats gather no longer ends when its caller hangs up, so a slow scan finishes and is cached instead of restarting on every ask. ([#1959](https://github.com/adanalife/tripbot/pull/1959))
+- When the hourly corpus-route rebuild fails, the map keeps the route it already had instead of going empty. ([#1960](https://github.com/adanalife/tripbot/pull/1960))
+
 ## [v6.31.0] — 2026-12-24
 
 ### Chatbot
