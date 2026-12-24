@@ -190,6 +190,13 @@ func (a *App) buildRegistry() []Command {
 			RequiresFollow: true,
 		},
 		{
+			Trigger:        "!elevation",
+			Help:           "How high above sea level the current location is",
+			Aliases:        []string{"!altitude"},
+			Handler:        a.elevationCmd,
+			RequiresFollow: true,
+		},
+		{
 			Trigger:        "!time",
 			Help:           "Local time at the current location",
 			Handler:        a.timeCmd,
@@ -411,7 +418,7 @@ var v1Commands = map[string]bool{
 	// background audio (every platform's scene ships the one bed source)
 	"!song": true, "!audio": true,
 	// info (read current-video state only)
-	"!weather": true, "!time": true, "!date": true, "!sunset": true,
+	"!weather": true, "!elevation": true, "!time": true, "!date": true, "!sunset": true,
 	"!state": true, "!location": true, "!direction": true, "!speed": true,
 	// playback control (drives this platform's playout pipeline)
 	"!timewarp": true, "!jump": true, "!skip": true, "!back": true, "!daytime": true,

@@ -63,7 +63,7 @@ def app_unit_names(env: EnvConfig) -> list[str]:
 class IdentityChart(Chart):
     """tripbot's per-env identity-level Secrets (DB creds + twitch/maps/discord —
     one bot identity, one DB, shared by every platform stack in the namespace),
-    plus the prod-stream PriorityClass + ResourceQuota. Synthesizes to
+    plus the co-tenant ResourceQuota and its LimitRange. Synthesizes to
     `dist/<env>-tripbot-identity.k8s.yaml` — its own deploy unit / Argo Application,
     isolated from the per-component app churn so the DB-creds ExternalSecret isn't
     re-applied on every app sync.
@@ -79,7 +79,8 @@ class IdentityChart(Chart):
         # tripbot identity Secrets (every env — on-disk Secret on the laptop, ESO
         # ExternalSecrets on credentialed envs).
         emit_identity_secrets(self, env)
-        # prod-stream PriorityClass + co-tenant ResourceQuota (knob-gated).
+        # Co-tenant ResourceQuota + LimitRange (knob-gated); infra owns the
+        # PriorityClasses.
         emit_stream_protection(self, env)
 
 

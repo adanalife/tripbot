@@ -40,6 +40,10 @@ const maxCorpusPoints = 25000
 // the same hour downstream.
 const corpusTTL = time.Hour
 
+// corpusBuildTimeout bounds the read behind a build, which does not end with
+// the request that started it.
+const corpusBuildTimeout = time.Minute
+
 // maxRouteGapMiles is the jump between consecutive clips above which the route
 // is split into a new segment. The van often resumed recording hundreds of
 // miles away (a new trip), and drawing a straight line across that gap is a
@@ -75,7 +79,12 @@ func corpusBody(ctx context.Context, trimmed bool) []byte {
 	corpusCache.Lock()
 	defer corpusCache.Unlock()
 	if corpusCache.body == nil || time.Since(corpusCache.builtAt) >= corpusTTL {
-		pts := corpusRoute(ctx)
+		// Every later ask is served from this build, so it outlives the one
+		// that started it: a caller that hangs up mid-read would otherwise
+		// cancel the query, and the next ask would start it over.
+		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), corpusBuildTimeout)
+		defer cancel()
+		pts := corpusRoute(buildCtx)
 		if len(pts) == 0 {
 			return nil
 		}

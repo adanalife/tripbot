@@ -25,7 +25,9 @@ const (
 //
 // The cache serves every asker from one fetch per nowPlayingCacheTTL (chat spam
 // and the console's poll both land here) and falls back to the last known answer
-// when a fetch fails. It holds ONE station's answer: a retune must not be
+// when a fetch fails. A failure is cached like a song, so a station that is
+// down costs one fetch timeout per TTL rather than one per asker, each holding
+// the lock. It holds ONE station's answer: a retune must not be
 // answered with the station we just left, so a different station is a miss.
 type nowPlaying struct {
 	streamURL func(station string) string // StreamURL; tests point it at a stub
@@ -35,6 +37,7 @@ type nowPlaying struct {
 	station   string
 	artist    string
 	title     string
+	err       error // the failed fetch being served, when there is no song to fall back on
 	fetchedAt time.Time
 }
 
@@ -48,18 +51,21 @@ func (n *nowPlaying) current(ctx context.Context, station string) (string, strin
 
 	cached := !n.fetchedAt.IsZero() && n.station == station
 	if cached && time.Since(n.fetchedAt) < n.ttl {
-		return n.artist, n.title, nil
+		return n.artist, n.title, n.err
 	}
 
 	artist, title, err := fetchICYTitle(ctx, n.streamURL(station))
-	if err != nil {
-		if cached {
-			return n.artist, n.title, nil
-		}
+	if err != nil && ctx.Err() != nil {
+		// The asker gave up; that says nothing about the station.
 		return "", "", err
 	}
-	n.station, n.artist, n.title, n.fetchedAt = station, artist, title, time.Now()
-	return artist, title, nil
+	if err != nil && cached && n.err == nil {
+		err = nil // keep serving the last known song
+	} else {
+		n.artist, n.title, n.err = artist, title, err
+	}
+	n.station, n.fetchedAt = station, time.Now()
+	return n.artist, n.title, n.err
 }
 
 // fetchICYTitle reads the first in-band metadata block off an Icecast/Shoutcast
