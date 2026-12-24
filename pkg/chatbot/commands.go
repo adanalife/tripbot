@@ -1051,7 +1051,7 @@ func (a *App) realMilesCmd(ctx context.Context, user *users.User, _ []string) {
 	rolled, err := rollups.RealMiles(ctx, a.platform(), user.Username)
 	if err != nil {
 		slog.ErrorContext(ctx, "real-miles rollup read failed", "err", err)
-		a.Chat.Say("I couldn't read the odometer right now, sorry!")
+		a.Reply(ctx, "I couldn't read the odometer right now, sorry!")
 		return
 	}
 	live, err := viewstats.MilesOnScreenSince(ctx, a.platform(), user.LoggedIn)
@@ -1061,10 +1061,10 @@ func (a *App) realMilesCmd(ctx context.Context, user *users.User, _ []string) {
 	}
 	total := rolled + live
 	if total == 0 {
-		a.Chat.Say(fmt.Sprintf("@%s your real odometer is still at zero — it ticks up whenever the van covers ground while you watch.", user.Username))
+		a.Reply(ctx, fmt.Sprintf("@%s your real odometer is still at zero — it ticks up whenever the van covers ground while you watch.", user.Username))
 		return
 	}
-	a.Chat.Say(fmt.Sprintf("@%s the van has driven %.1f real road miles while you watched 🚐", user.Username, total))
+	a.Reply(ctx, fmt.Sprintf("@%s the van has driven %.1f real road miles while you watched 🚐", user.Username, total))
 }
 
 func (a *App) bonusMilesCmd(ctx context.Context, user *users.User, _ []string) {

@@ -113,6 +113,22 @@ func TestRealMilesCmd_ZeroOdometerStillAnswers(t *testing.T) {
 	}
 }
 
+// With replies switched off the command stays quiet like every other one.
+func TestRealMilesCmd_SilentUnderNoReplies(t *testing.T) {
+	db := testdb.New(t)
+	seedRealMiles(t, db, "quietrider", 10.5)
+
+	app := newTestApp(video.Video{})
+	say, _ := captureSay(t, app)
+	user := &users.User{Username: "quietrider", LoggedIn: time.Now().Add(-10 * time.Minute)}
+
+	app.realMilesCmd(context.WithValue(context.Background(), noRepliesKey{}, true), user, nil)
+
+	if got := say(); got != "" {
+		t.Errorf("expected no chat line under no-replies, got %q", got)
+	}
+}
+
 func TestRealMilesIsSubscriberOnly(t *testing.T) {
 	for _, cmd := range builtTestApp.commands {
 		if cmd.Trigger == "!realmiles" {
