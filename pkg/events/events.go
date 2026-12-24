@@ -146,6 +146,14 @@ func sessionEvents(kind string, sessions []Session, airing Airing) []Event {
 	return es
 }
 
+// SessionOver24h records that a viewer's session reached 24h.
+// Written once per session, paired to it by sessionID. Informational: a
+// continuous day in chat can be a devoted lurker or an idle account, and the
+// session keeps earning miles either way.
+func SessionOver24h(ctx context.Context, cfg *c.TripbotConfig, user string, sessionID uuid.UUID) error {
+	return record(ctx, cfg, Event{Username: user, Event: "session_over_24h", SessionID: sessionID})
+}
+
 // Subscribe records that a viewer's subscription began (Twitch
 // channel.subscribe — initial subs and gift-sub recipients). Paired with
 // Unsubscribe it bounds a viewer's subscribed interval, which is what the 5%

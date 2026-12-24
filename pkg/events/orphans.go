@@ -7,9 +7,9 @@ import (
 	"github.com/adanalife/tripbot/pkg/database"
 )
 
-// orphanLookback bounds how far back OrphanedSessions reads. Every rollup
-// drops sessions over 24h as missed logouts, so an orphan older than a week
-// cannot move a number anyone reads, and the bound keeps the scan off the
+// orphanLookback bounds how far back OrphanedSessions reads. A login
+// with no logout earns nothing past maxOpenSession, so an orphan older than a
+// week cannot move a number anyone reads, and the bound keeps the scan off the
 // bulk of an append-only table.
 const orphanLookback = 7 * 24 * time.Hour
 

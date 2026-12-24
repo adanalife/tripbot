@@ -1,3 +1,17 @@
+// Package users tracks who is in chat and the miles they earn by being there.
+//
+// Miles are connected time: DurationToMiles converts a session's length at
+// 0.1 mi per 3 minutes, banked by the checkpoint cron and at logout. Presence
+// is the platform's chatters list, so a silent lurker earns exactly what a
+// talkative viewer does — on slow TV the lurker is the audience, and gating
+// miles on activity would punish the viewers the stream is for.
+//
+// The same property means an idle account, or many, can farm the leaderboard,
+// and nothing in the chatters list tells a farm from a room of lurkers. That
+// residual is accepted: miles keep accruing for as long as a session lasts. A
+// session reaching 24h records a session_over_24h event so long stays are
+// visible, and an admin can take an account off the board with its is_bot or
+// exclude_from_leaderboard flag.
 package users
 
 import (
@@ -75,7 +89,14 @@ type User struct {
 	// has already banked in the DB. sessionMiles subtracts it so the banked
 	// portion isn't also counted as still-in-flight.
 	milesCheckpointed float32 `gorm:"-"`
+	// longSessionReported records that this session's session_over_24h event is
+	// already written, so the checkpoint cron and logout emit it once.
+	longSessionReported bool `gorm:"-"`
 }
+
+// longSessionDuration is the session length that records a session_over_24h
+// event. It has no effect on miles.
+const longSessionDuration = 24 * time.Hour
 
 // this is how long they have before they can guess again
 var guessCooldown = 3 * time.Minute

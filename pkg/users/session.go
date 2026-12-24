@@ -327,6 +327,10 @@ func (s *Sessions) logout(ctx context.Context, username string) {
 // the copy, ones after it find no entry, and of two logouts racing for one
 // session (Shutdown against a reconcile tick) only the first closes it.
 func (s *Sessions) logoutAll(ctx context.Context, usernames []string) {
+	// a session that crossed 24h between checkpoints still reports it
+	for _, username := range usernames {
+		s.reportLongSession(ctx, username)
+	}
 	s.mu.Lock()
 	claimed := make([]User, 0, len(usernames))
 	for _, username := range usernames {
@@ -420,6 +424,7 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 	snapshot := s.sessionSnapshot()
 	inFlight := make(map[string]float32, len(snapshot))
 	for username, user := range snapshot {
+		s.reportLongSession(ctx, username)
 		if miles := s.inFlightMiles(user); miles > 0 {
 			inFlight[username] = miles
 		}
@@ -447,6 +452,27 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 	saveAll(ctx, updated)
 	// AddToScores logs its own failure.
 	_ = scoreboards.AddToScores(ctx, s.cfg.Platform, scoreboards.CurrentMilesScoreboard(), banked)
+}
+
+// reportLongSession writes the session_over_24h event the first time username's
+// session reaches longSessionDuration. Known bots are skipped: they sit in
+// chat around the clock by design.
+func (s *Sessions) reportLongSession(ctx context.Context, username string) {
+	s.mu.Lock()
+	live, ok := s.loggedIn[username]
+	due := ok && !live.IsBot && !live.longSessionReported && time.Since(live.LoggedIn) >= longSessionDuration
+	var sessionID uuid.UUID
+	if due {
+		live.longSessionReported = true
+		sessionID = live.sessionID
+	}
+	s.mu.Unlock()
+	if !due {
+		return
+	}
+	if err := events.SessionOver24h(ctx, s.cfg, username, sessionID); err != nil {
+		slog.ErrorContext(ctx, "error creating session_over_24h event", "err", err, "username", username)
+	}
 }
 
 // isLoggedIn checks if the user is currently logged in
