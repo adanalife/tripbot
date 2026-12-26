@@ -9,6 +9,12 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.33.0] — 2026-12-26
+
+### Chatbot
+
+- `!map` answers like `!location`, `!temp` and `!temperature` like `!weather`, `!mileage` and `!milage` like `!miles`, and `!leader` like `!leaderboard`: the commands viewers typed most that nothing answered. ([#1963](https://github.com/adanalife/tripbot/pull/1963))
+
 ## [v6.32.0] — 2026-12-24
 
 ### Chatbot
