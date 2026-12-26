@@ -144,6 +144,9 @@
   }
   .lb-score, .lb-user { white-space: nowrap; }
   .lb-score { text-align: right; }
+  /* The board's row count varies, so it hangs from the top of its browser
+     source; centered, a short board floats partway down the box. */
+  #root[data-name="leaderboard"] { align-items: flex-start; }
   /* Weather onscreen (RenderAsHTML): the condition's icon sits a step larger
      than the temperature beside it. weatherView emits the markup. */
   .wx-icon { font-size: 1.4em; vertical-align: -0.1em; }
