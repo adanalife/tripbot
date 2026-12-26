@@ -192,7 +192,7 @@ func (a *App) buildRegistry() []Command {
 		{
 			Trigger:        "!weather",
 			Help:           "The weather at the current location",
-			Aliases:        []string{"!meteo"},
+			Aliases:        []string{"!meteo", "!temp", "!temperature"},
 			Handler:        a.weatherCmd,
 			RequiresFollow: true,
 		},
@@ -269,7 +269,7 @@ func (a *App) buildRegistry() []Command {
 		{
 			Trigger:        "!miles",
 			Help:           "Your accumulated miles",
-			Aliases:        []string{"!points", "!watchtime"},
+			Aliases:        []string{"!points", "!watchtime", "!mileage", "!milage"},
 			Handler:        a.milesCmd,
 			RequiresFollow: true,
 		},
@@ -315,7 +315,7 @@ func (a *App) buildRegistry() []Command {
 			// actually type, in both spellings a question mark produces —
 			// the matcher compares whole words, so "this?" is not "this".
 			Aliases: []string{
-				"!tripbot", "!city", "!town", "!where", "!loc", "!loclistion",
+				"!tripbot", "!city", "!town", "!where", "!loc", "!loclistion", "!map",
 				"where is this", "where is this?",
 			},
 			Handler:        a.locationCmd,
@@ -324,7 +324,7 @@ func (a *App) buildRegistry() []Command {
 		{
 			Trigger:        "!leaderboard",
 			Help:           "This month's top 10 by miles",
-			Aliases:        []string{"!monthlyleaderboard", "!lb", "!mlb", "!ldb", "!ldbd", "!top"},
+			Aliases:        []string{"!monthlyleaderboard", "!lb", "!mlb", "!ldb", "!ldbd", "!top", "!leader"},
 			Handler:        a.monthlyMilesLeaderboardCmd,
 			RequiresFollow: true,
 		},

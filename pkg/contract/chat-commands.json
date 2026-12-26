@@ -307,7 +307,8 @@
         "!mlb",
         "!ldb",
         "!ldbd",
-        "!top"
+        "!top",
+        "!leader"
       ],
       "requires_follow": true,
       "platforms": [
@@ -323,6 +324,7 @@
         "!where",
         "!loc",
         "!loclistion",
+        "!map",
         "where is this",
         "where is this?"
       ],
@@ -353,7 +355,9 @@
       "trigger": "!miles",
       "aliases": [
         "!points",
-        "!watchtime"
+        "!watchtime",
+        "!mileage",
+        "!milage"
       ],
       "requires_follow": true,
       "platforms": [
@@ -596,7 +600,9 @@
     {
       "trigger": "!weather",
       "aliases": [
-        "!meteo"
+        "!meteo",
+        "!temp",
+        "!temperature"
       ],
       "requires_follow": true,
       "platforms": [

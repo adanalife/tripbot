@@ -1,0 +1,1 @@
+`!map` answers like `!location`, `!temp` and `!temperature` like `!weather`, `!mileage` and `!milage` like `!miles`, and `!leader` like `!leaderboard`: the commands viewers typed most that nothing answered.

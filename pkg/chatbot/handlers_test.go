@@ -132,6 +132,24 @@ func TestFindCommand_SingleWordAlias(t *testing.T) {
 	}
 }
 
+// What viewers typed that nothing answered, routed to the command they were
+// reaching for.
+func TestFindCommand_ReachedForAliases(t *testing.T) {
+	for typed, want := range map[string]string{
+		"!map":         "!location",
+		"!temp":        "!weather",
+		"!temperature": "!weather",
+		"!mileage":     "!miles",
+		"!milage":      "!miles",
+		"!leader":      "!leaderboard",
+	} {
+		cmd, _, _ := builtTestApp.findCommand(typed)
+		if cmd == nil || cmd.Trigger != want {
+			t.Errorf("%s routed to %v, want %s", typed, cmd, want)
+		}
+	}
+}
+
 // "!hello" and bare "hello" deliberately route to different commands — the bang
 // lists the command surface, the bare greeting greets back. Nothing about the
 // matcher would produce that on its own: fuzzyLookup skips bare-word triggers,
