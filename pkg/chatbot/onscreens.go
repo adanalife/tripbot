@@ -17,6 +17,7 @@ type Onscreens interface {
 	ShowTimewarp(ctx context.Context, username string, noBackground bool) error
 	ShowReply(ctx context.Context, username, msg string) error
 	ShowWeather(ctx context.Context) error
+	ShowStateflag(ctx context.Context, state string) error
 	SetRotatorVar(ctx context.Context, name, value string, ttl time.Duration) error
 }
 
@@ -58,6 +59,9 @@ func (r realOnscreens) ShowReply(ctx context.Context, username, msg string) erro
 }
 func (r realOnscreens) ShowWeather(ctx context.Context) error {
 	return r.c.ShowWeather(ctx)
+}
+func (r realOnscreens) ShowStateflag(ctx context.Context, state string) error {
+	return r.c.ShowStateflag(ctx, state)
 }
 func (r realOnscreens) SetRotatorVar(ctx context.Context, name, value string, ttl time.Duration) error {
 	return r.c.SetRotatorVar(ctx, name, value, ttl)

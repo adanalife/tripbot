@@ -13,10 +13,11 @@ const (
 	// SlugWeather has no *Onscreen behind it: state.json derives it from the
 	// location feed's cached $weather (see weatherView), so it shows and hides
 	// with the same freshness the corner rotators use.
-	SlugWeather  = "weather"
-	SlugReply    = "reply"
-	SlugMinimap  = "minimap"
-	SlugGasGauge = "gas-gauge"
+	SlugWeather   = "weather"
+	SlugReply     = "reply"
+	SlugMinimap   = "minimap"
+	SlugGasGauge  = "gas-gauge"
+	SlugStateflag = "stateflag"
 )
 
 // Snapshot returns a fresh map of every registered onscreen keyed by slug.
@@ -37,6 +38,7 @@ func (s *Server) all() map[string]*Onscreen {
 		SlugReply:        s.Reply,
 		SlugMinimap:      s.Minimap,
 		SlugGasGauge:     s.GasGauge,
+		SlugStateflag:    s.Stateflag,
 	}
 }
 

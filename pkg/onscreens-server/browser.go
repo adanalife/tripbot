@@ -102,6 +102,8 @@ var hudLayout = []panel{
 	{onscreenStyle: onscreenStyle{Name: SlugGasGauge}, X: 24, Y: 92, W: 560, H: 40},
 	{onscreenStyle: onscreenStyle{Name: SlugMinimap}, X: 1576, Y: 843, W: 320, H: 178},
 	{onscreenStyle: onscreenStyle{Name: SlugReply}, X: 24, Y: 909, W: 720, H: 112},
+	// Right middle, between the leaderboard and the minimap.
+	{onscreenStyle: onscreenStyle{Name: SlugStateflag}, X: 1736, Y: 600, W: 160, H: 107},
 }
 
 // pageFor returns the page a render name resolves to: the HUD, or one overlay
@@ -175,6 +177,11 @@ var onscreenRegistry = map[string]onscreenStyle{
 		// An image the server draws (see minimapSVG). Its content is the
 		// position it was drawn for, which the page uses to reload it.
 		Name: SlugMinimap, IsImage: true,
+	},
+	SlugStateflag: {
+		// One of the embedded state flags. Its content is the state it shows,
+		// which the page uses to reload it.
+		Name: SlugStateflag, IsImage: true,
 	},
 	SlugGasGauge: {
 		// Server emits the bar's HTML (see renderGasGauge).
@@ -262,7 +269,8 @@ func (s *Server) onscreensRenderHandler(w http.ResponseWriter, r *http.Request) 
 
 // onscreensAssetHandler serves the raw image bytes for image-type onscreens.
 // `gps` resolves to the embedded GPS overlay; `minimap` is drawn per request
-// from the last position the location feed reported.
+// from the last position the location feed reported; `stateflag` is the flag
+// of the state last shown.
 func (s *Server) onscreensAssetHandler(w http.ResponseWriter, r *http.Request) {
 	switch mux.Vars(r)["name"] {
 	case SlugGPS:
@@ -276,6 +284,17 @@ func (s *Server) onscreensAssetHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if _, err := w.Write([]byte(s.minimapSVG())); err != nil {
 			slog.ErrorContext(r.Context(), "writing minimap image", "err", err)
+		}
+	case SlugStateflag:
+		png, err := stateflagPNGs.ReadFile("assets/stateflags/" + s.Stateflag.Content() + ".png")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "no-store")
+		if _, err := w.Write(png); err != nil {
+			slog.ErrorContext(r.Context(), "writing stateflag image", "err", err)
 		}
 	default:
 		http.NotFound(w, r)

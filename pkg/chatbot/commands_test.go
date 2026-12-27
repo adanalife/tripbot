@@ -686,12 +686,17 @@ func TestVersionCmd_FallsBackToDevWhenUnset(t *testing.T) {
 func TestStateCmd_SaysCurrentState(t *testing.T) {
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
+	recOverlay := &recordingOnscreens{}
+	app.Onscreens = recOverlay
 	out, says := captureSay(t, app)
 
 	app.stateCmd(context.Background(), newTestUser("viewer1"), nil)
 
 	if !strings.Contains(out(), "Colorado") {
 		t.Errorf("expected state name in output, got %q", out())
+	}
+	if !slices.Equal(recOverlay.Calls, []string{`ShowStateflag("Colorado")`}) {
+		t.Errorf("overlay calls = %v, want the state's flag", recOverlay.Calls)
 	}
 	if says() != 1 {
 		t.Errorf("expected exactly one Say() call, got %d", says())
@@ -914,8 +919,9 @@ func TestGuessCmd_CorrectGuess_DrivesOverlayAndPlayback(t *testing.T) {
 		t.Errorf("expected correct-guess chat message, got %q", msg)
 	}
 
-	// Overlay: ShowTimewarp (from a.timewarp()), crediting the guesser.
-	wantOverlay := []string{`ShowTimewarp("viewer1")`}
+	// Overlay: the solved state's flag, then ShowTimewarp (from a.timewarp()),
+	// crediting the guesser.
+	wantOverlay := []string{`ShowStateflag("Colorado")`, `ShowTimewarp("viewer1")`}
 	if len(recOverlay.Calls) != len(wantOverlay) {
 		t.Fatalf("expected %d overlay calls, got %d: %v", len(wantOverlay), len(recOverlay.Calls), recOverlay.Calls)
 	}

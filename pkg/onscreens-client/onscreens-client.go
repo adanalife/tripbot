@@ -164,6 +164,12 @@ func (c *Client) ShowWeather(ctx context.Context) error {
 	return nil
 }
 
+// ShowStateflag puts state's flag on screen for one turn.
+func (c *Client) ShowStateflag(ctx context.Context, state string) error {
+	c.publish(ctx, oe.StateflagShowSubject(c.env, c.platform), oe.StateflagShow{Envelope: oe.NewEnvelope(), State: state})
+	return nil
+}
+
 func (c *Client) HideGPSImage(ctx context.Context) error {
 	c.publish(ctx, oe.GPSHideSubject(c.env, c.platform), oe.Command{Envelope: oe.NewEnvelope()})
 	return nil

@@ -154,6 +154,13 @@ type GaugeShow struct {
 	Label    string  `json:"label,omitempty"`
 }
 
+// StateflagShow is the payload for the stateflag.show subject: the state whose
+// flag to show, by full name ("Utah") or two-letter abbreviation.
+type StateflagShow struct {
+	Envelope
+	State string `json:"state"`
+}
+
 // Command is the payload for events that carry no data beyond the
 // envelope: every hide, plus gps.show and minimap.show (the server supplies
 // its content and duration). A single type rather than a swarm of identical empty structs —

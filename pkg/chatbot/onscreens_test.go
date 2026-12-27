@@ -16,6 +16,7 @@ func (noopOnscreens) ShowMiddleText(_ context.Context, _ string) error          
 func (noopOnscreens) ShowTimewarp(_ context.Context, _ string, _ bool) error          { return nil }
 func (noopOnscreens) ShowReply(_ context.Context, _, _ string) error                  { return nil }
 func (noopOnscreens) ShowWeather(_ context.Context) error                             { return nil }
+func (noopOnscreens) ShowStateflag(_ context.Context, _ string) error                 { return nil }
 func (noopOnscreens) SetRotatorVar(_ context.Context, _, _ string, _ time.Duration) error {
 	return nil
 }
@@ -53,6 +54,10 @@ func (r *recordingOnscreens) ShowReply(_ context.Context, username, msg string) 
 }
 func (r *recordingOnscreens) ShowWeather(_ context.Context) error {
 	r.Calls = append(r.Calls, "ShowWeather()")
+	return nil
+}
+func (r *recordingOnscreens) ShowStateflag(_ context.Context, state string) error {
+	r.Calls = append(r.Calls, fmt.Sprintf("ShowStateflag(%q)", state))
 	return nil
 }
 func (r *recordingOnscreens) SetRotatorVar(_ context.Context, name, value string, _ time.Duration) error {

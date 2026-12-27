@@ -57,5 +57,6 @@ func (s *Server) refreshSample(now time.Time) {
 	s.showWeatherUntil(now.Add(2 * sampleEvery))
 	s.setMinimap(true, now)
 	s.plotMinimap(38.57, -109.55, "Utah", now)
+	s.showStateflag("Utah", 2*sampleEvery)
 	s.Timewarp.ShowFor("mapfan42", timewarpDuration)
 }

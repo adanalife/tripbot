@@ -725,6 +725,7 @@ func (a *App) guessCmd(ctx context.Context, user *users.User, params []string) {
 		msg = fmt.Sprintf("@%s got it! We're in %s", user.Username, state)
 		// increase their guess score
 		a.Scoreboards.CreditGuess(ctx, user)
+		a.Onscreens.ShowStateflag(ctx, state)
 		// do a timewarp, crediting the guesser on the overlay
 		a.timewarp(ctx, user.Username, events.WarpSourceGuess)
 	} else {
@@ -862,6 +863,7 @@ func (a *App) stateCmd(ctx context.Context, user *users.User, params []string) {
 	// record that they know the location now
 	a.Sessions.SetLastLocationTime(user)
 	a.noteReveal(user, "state", state)
+	a.Onscreens.ShowStateflag(ctx, state)
 	a.Reply(ctx, msg)
 }
 

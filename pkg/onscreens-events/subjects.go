@@ -94,6 +94,13 @@ func MinimapHideSubject(env, platform string) string {
 func GaugeShowSubject(env, platform string) string { return subject(env, platform, "gauge", "show") }
 func GaugeHideSubject(env, platform string) string { return subject(env, platform, "gauge", "hide") }
 
+// StateflagShowSubject puts a state's flag on screen for a turn (!state, a
+// solved !guess). The payload names the state, because the publisher knows
+// which one it just revealed and the playhead may have moved on since.
+func StateflagShowSubject(env, platform string) string {
+	return subject(env, platform, "stateflag", "show")
+}
+
 // WeatherShowSubject puts the weather overlay up for a turn out of schedule
 // (!weather). It carries no data: the overlay draws from the location feed.
 func WeatherShowSubject(env, platform string) string {
