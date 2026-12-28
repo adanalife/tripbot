@@ -302,17 +302,23 @@ func (t *Tripbot) Run() {
 	go t.reportOrphanedSessions(ctx, time.Now())
 	t.app.Video = chatbot.NewVideoAdapter(t.player, t.cfg.Corpora)          // commands read the same Player the cron refreshes
 	t.app.Sessions = chatbot.NewSessionsAdapter(t.cfg.Platform, t.sessions) // command-time queries
-	if t.platformIsTwitch() {
+	// Set after findInitialVideo so a restart doesn't re-award achievements for
+	// the clip already on screen.
+	t.player.OnChange = func(ctx context.Context, v video.Video) {
+		// The minimap, the state flag and the rotators' $variables move with the
+		// clip, not at the feed's next tick. Off this goroutine: a geocode or
+		// weather lookup inside Emit must not hold up the jump that got here.
+		go t.locationFeed.Emit(context.WithoutCancel(ctx), v)
 		// Award viewer achievements on each clip transition. Twitch-only:
 		// it's the instance with presence tracking, and achievements key off
-		// who's in chat. Set after findInitialVideo so a restart doesn't
-		// re-award for the clip already on screen. Collected silently: nothing
-		// is said in chat until the viewer-facing design exists, and only the
-		// console's owner sees them, on a chatter's card.
-		t.player.OnChange = func(ctx context.Context, v video.Video) {
-			for _, msg := range achievements.HandleVideoChange(ctx, t.cfg, v, t.sessions.LoggedInHumans()) {
-				slog.InfoContext(ctx, "achievement awarded", "award", msg)
-			}
+		// who's in chat. Collected silently: nothing is said in chat until the
+		// viewer-facing design exists, and only the console's owner sees them,
+		// on a chatter's card.
+		if !t.platformIsTwitch() {
+			return
+		}
+		for _, msg := range achievements.HandleVideoChange(ctx, t.cfg, v, t.sessions.LoggedInHumans()) {
+			slog.InfoContext(ctx, "achievement awarded", "award", msg)
 		}
 	}
 	t.sessions.InitLeaderboard(context.Background())
@@ -1317,17 +1323,18 @@ func (t *Tripbot) shutdown(httpDone <-chan struct{}) {
 func (t *Tripbot) scheduleBackgroundJobs() {
 	// platform-neutral jobs: every instance plays video and posts the periodic
 	// help message, YouTube only once a day.
-	t.addJob(60*time.Second, "video.GetCurrentlyPlaying", t.player.GetCurrentlyPlaying)
-	// Faster than the clip poll above because it is about a moment, not a clip:
-	// the tick is the precision a mid-clip state crossing is recorded to.
+	// A chat command reads the clip itself right after it jumps, so this tick is
+	// how late a jump from the console, or a natural advance, reaches the overlays.
+	t.addJob(10*time.Second, "video.GetCurrentlyPlaying", t.player.GetCurrentlyPlaying)
+	// The tick is the precision a mid-clip state crossing is recorded to.
 	t.addJob(10*time.Second, "video.TrackState", t.player.TrackState)
 	chatterEvery := 2*time.Hour + 57*time.Minute + 30*time.Second
 	if t.cfg.Platform == "youtube" {
 		chatterEvery = 24 * time.Hour
 	}
 	t.addJob(chatterEvery, "chatbot.Chatter", t.app.Chatter)
-	// Refresh the rotators' clip-data feed every minute. Re-publishing (not just
-	// on video change) also recovers a restarted onscreens-server within a tick;
+	// Refresh the rotators' clip-data feed every minute. Re-publishing (OnChange
+	// covers the clip changing) recovers a restarted onscreens-server within a tick;
 	// the geocode and weather lookups are throttled inside Emit.
 	t.addJob(60*time.Second, "video.LocationFeed", func(ctx context.Context) {
 		t.locationFeed.Emit(ctx, t.player.Current())
