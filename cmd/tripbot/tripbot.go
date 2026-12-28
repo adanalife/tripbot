@@ -1049,6 +1049,7 @@ func (t *Tripbot) eventSubAttempt(ctx context.Context, token string) error {
 		OnResub:       t.app.AnnounceResub,
 		OnRaid:        t.app.RecordRaid,
 		OnCheer:       t.app.AnnounceCheer,
+		OnWatchStreak: t.app.AnnounceWatchStreak,
 		// The console's auth card reads this through the auth status
 		// snapshot, so a short grant shows as needing a re-consent.
 		OnMissingScopes: mytwitch.SetBroadcasterMissingScopes,

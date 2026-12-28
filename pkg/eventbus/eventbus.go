@@ -660,7 +660,7 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 
 // SubscriberEvent is the wire format for tripbot.<env>.chat.subscriber — a
 // notable community event (new follow, new sub, gifted subs, a resub with a
-// message, or a raid) the console surfaces in its chat panel: a distinctly-styled inline
+// message, a raid, or a shared watch streak) the console surfaces in its chat panel: a distinctly-styled inline
 // line for every kind, plus a large celebratory banner for the sub kinds. Kind
 // selects the treatment and which of the optional fields carry meaning:
 //
@@ -672,6 +672,7 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 //	gift   → username (the gifter, or "" when is_anonymous), tier, gift_count
 //	resub  → username, tier, months (cumulative), streak, message
 //	raid   → username (the raiding channel)
+//	watch_streak → username, streak (consecutive broadcasts watched), message
 //
 // Emitted core (not streamed): these are live-only "don't miss it" moments —
 // there's nothing to replay for a viewer who wasn't watching, and the console
@@ -681,14 +682,14 @@ type SubscriberEvent struct {
 	// emitted before the tag existed. Twitch's kinds all arrive from EventSub;
 	// the other platforms send only follows, found by the follower diff.
 	Platform    string `json:"platform,omitempty"`
-	Kind        string `json:"kind"`     // "follow" | "sub" | "gift" | "resub" | "raid"
+	Kind        string `json:"kind"`     // "follow" | "sub" | "gift" | "resub" | "raid" | "watch_streak"
 	Username    string `json:"username"` // the actor; "" for an anonymous gifter
 	Tier        string `json:"tier,omitempty"`
 	Months      int    `json:"months,omitempty"`       // cumulative months (resub)
-	Streak      int    `json:"streak,omitempty"`       // consecutive months (resub); 0 when the subscriber hides it
+	Streak      int    `json:"streak,omitempty"`       // consecutive months (resub), 0 when the subscriber hides it; consecutive broadcasts (watch_streak)
 	GiftCount   int    `json:"gift_count,omitempty"`   // subs gifted in this event (gift)
 	IsAnonymous bool   `json:"is_anonymous,omitempty"` // anonymous gifter (gift)
-	Message     string `json:"message,omitempty"`      // resub message text (resub)
+	Message     string `json:"message,omitempty"`      // the text the viewer shared with it (resub, watch_streak)
 	// Followers is how many accounts follow the actor's own channel (follow).
 	// A pointer because zero is an answer: nil means the profile wasn't read.
 	Followers        *int    `json:"followers,omitempty"`

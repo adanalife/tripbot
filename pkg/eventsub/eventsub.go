@@ -24,6 +24,7 @@ package eventsub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -78,6 +79,12 @@ type Handlers struct {
 	// many and whether the cheer was anonymous (in which case username is
 	// empty).
 	OnCheer func(username string, bits int, isAnonymous bool)
+	// OnWatchStreak fires on a channel.chat.notification whose notice_type is
+	// watch_streak — a viewer sharing that they have watched streak
+	// consecutive broadcasts, with whatever the notice carried as message
+	// text. Every other notice type on that subscription is dropped: the
+	// subscriptions above already deliver the subs, gifts and raids.
+	OnWatchStreak func(username string, streak int, message string)
 	// OnMissingScopes receives the scopes the broadcaster grant lacks after
 	// every subscribe round: the scopes of the event types Twitch refused with
 	// 403, sorted, or empty when nothing was refused, so a later clean round
@@ -94,6 +101,7 @@ var requiredScope = map[twitch.EventSubscription]string{
 	twitch.SubChannelSubscriptionGift:    "channel:read:subscriptions",
 	twitch.SubChannelSubscriptionMessage: "channel:read:subscriptions",
 	twitch.SubChannelCheer:               "bits:read",
+	twitch.SubChannelChatNotification:    "user:read:chat",
 }
 
 // Config is the static input Run needs to subscribe. ClientID matches
@@ -158,6 +166,13 @@ func Run(ctx context.Context, cfg Config, h Handlers) error {
 			"message_id", metadata.MessageID,
 			"payload", event,
 		)
+		// Dispatched from the raw payload: the library's typed chat
+		// notification has no watch_streak field.
+		if h.OnWatchStreak != nil && subscription.Type == twitch.SubChannelChatNotification {
+			if user, streak, message, ok := watchStreak(event); ok {
+				h.OnWatchStreak(user, streak, message)
+			}
+		}
 	})
 
 	if h.OnFollow != nil {
@@ -281,6 +296,14 @@ func Run(ctx context.Context, cfg Config, h Handlers) error {
 				"broadcaster_user_id": cfg.BroadcasterUserID,
 			})
 		}
+		if h.OnWatchStreak != nil {
+			sub(twitch.SubChannelChatNotification, map[string]string{
+				// user_id is whose eyes chat is read through, and must be
+				// the token's own user: the broadcaster.
+				"broadcaster_user_id": cfg.BroadcasterUserID,
+				"user_id":             cfg.BroadcasterUserID,
+			})
+		}
 
 		held := attempted - denied
 		slog.InfoContext(ctx, "eventsub subscribe round complete", "held", held, "denied", denied)
@@ -394,4 +417,27 @@ func isUnauthorized(err error) bool {
 // scope, matched on the status line for the same reason isUnauthorized is.
 func isForbidden(err error) bool {
 	return err != nil && strings.Contains(err.Error(), forbiddenStatus)
+}
+
+// watchStreak reads a channel.chat.notification event and reports the chatter,
+// their streak and the notice's message text when it is a watch_streak notice
+// that names both a chatter and a streak.
+func watchStreak(event string) (username string, streak int, message string, ok bool) {
+	var e struct {
+		NoticeType  string `json:"notice_type"`
+		ChatterName string `json:"chatter_user_name"`
+		Message     struct {
+			Text string `json:"text"`
+		} `json:"message"`
+		WatchStreak *struct {
+			StreakCount int `json:"streak_count"`
+		} `json:"watch_streak"`
+	}
+	if err := json.Unmarshal([]byte(event), &e); err != nil {
+		return "", 0, "", false
+	}
+	if e.NoticeType != "watch_streak" || e.WatchStreak == nil || e.ChatterName == "" || e.WatchStreak.StreakCount <= 0 {
+		return "", 0, "", false
+	}
+	return e.ChatterName, e.WatchStreak.StreakCount, e.Message.Text, true
 }

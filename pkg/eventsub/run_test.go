@@ -187,6 +187,15 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 			notificationFrame("channel.raid", `{"from_broadcaster_user_name":"raider","viewers":77}`),
 			notificationFrame("channel.cheer", `{"user_name":"cheerer","bits":100,"is_anonymous":false,"message":"cheer100 hi"}`),
 			notificationFrame("channel.cheer", `{"user_name":"","bits":5,"is_anonymous":true,"message":"cheer5"}`),
+			notificationFrame("channel.chat.notification",
+				`{"chatter_user_name":"regular","notice_type":"watch_streak","message":{"text":"o7"},`+
+					`"watch_streak":{"streak_count":5,"channel_points_awarded":450}}`),
+			// Every other notice on the subscription is someone else's to
+			// handle, and a streak notice with no streak is not one.
+			notificationFrame("channel.chat.notification",
+				`{"chatter_user_name":"resubber","notice_type":"resub","message":{"text":"hi"},"resub":{"cumulative_months":12}}`),
+			notificationFrame("channel.chat.notification",
+				`{"chatter_user_name":"regular","notice_type":"watch_streak","watch_streak":null}`),
 		},
 	}
 	cfg := f.start(t)
@@ -219,6 +228,9 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 		OnCheer: func(u string, bits int, anon bool) {
 			record("cheer " + u + " " + strconv.Itoa(bits) + " " + strconv.FormatBool(anon))
 		},
+		OnWatchStreak: func(u string, streak int, msg string) {
+			record("streak " + u + " " + strconv.Itoa(streak) + " " + msg)
+		},
 	}
 
 	// The close ends the session, and a lost session is an error however it
@@ -234,6 +246,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 		"gift gifter 5 1000 true",
 		"raid raider 77",
 		"resub resubber 12/3 3000 hi dana",
+		"streak regular 5 o7",
 		"sub subber 2000 true",
 		"unsub leaver 1000 false",
 	}
@@ -263,6 +276,7 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 		"channel.subscription.message": {"1", bcast},
 		"channel.raid":                 {"1", map[string]string{"to_broadcaster_user_id": "42"}},
 		"channel.cheer":                {"1", bcast},
+		"channel.chat.notification":    {"1", map[string]string{"broadcaster_user_id": "42", "user_id": "42"}},
 	}
 	reqs := f.requests()
 	if len(reqs) != len(wantSubs) {

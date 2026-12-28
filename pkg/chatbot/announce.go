@@ -162,6 +162,21 @@ func (a *App) AnnounceCheer(username string, bits int, isAnonymous bool) {
 	instrumentation.Announcements.Inc(a.Platform, "cheer")
 }
 
+// AnnounceWatchStreak publishes a viewer's shared watch streak to the console,
+// which draws it in the chat panel. Nothing is said in chat: Twitch already
+// shows the notice there. Wired from pkg/eventsub on channel.chat.notification
+// events of the watch_streak kind.
+func (a *App) AnnounceWatchStreak(username string, streak int, message string) {
+	instrumentation.Announcements.Inc(a.Platform, "watch_streak")
+	eventbus.EmitSubscriberEvent(context.Background(), a.Cfg.Environment, eventbus.SubscriberEvent{
+		Platform: a.Platform,
+		Kind:     "watch_streak",
+		Username: username,
+		Streak:   streak,
+		Message:  message,
+	})
+}
+
 // AnnounceResub thanks a returning subscriber who shared their resub in chat
 // and publishes a resub event to the console. cumulativeMonths is their total
 // months subscribed, streakMonths their consecutive run (0 when the viewer
