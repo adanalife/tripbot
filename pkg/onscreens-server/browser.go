@@ -236,6 +236,7 @@ func (s *Server) onscreensStateHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if slug == SlugTimewarp {
 			view.NoBackground = s.timewarpNoBackground.Load()
+			view.Direction, _ = s.timewarpDirection.Load().(string)
 		}
 		out[slug] = view
 	}

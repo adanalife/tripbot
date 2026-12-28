@@ -70,7 +70,18 @@ type TimewarpShow struct {
 	// wire: a publisher that omits it (the console's timewarp button) gets the
 	// normal warp, cover and all.
 	NoBackground bool `json:"no_background,omitempty"`
+	// Direction is which way through the trip the warp went, by filming date:
+	// WarpForward or WarpBack. The landing clip is only known once the cover
+	// is up, so it travels in a second message: a show that carries a
+	// direction marks the warp already on screen and starts none.
+	Direction string `json:"direction,omitempty"`
 }
+
+// The values of TimewarpShow.Direction.
+const (
+	WarpForward = "forward"
+	WarpBack    = "back"
+)
 
 // ReplyShow is the payload for the reply.show subject: one command answer and
 // the chatter it answers. The server queues these and shows them one at a time,

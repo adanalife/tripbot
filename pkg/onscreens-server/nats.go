@@ -212,6 +212,14 @@ func (s *Server) handleTimewarpShow(m *nats.Msg) {
 	if err := json.Unmarshal(m.Data, &ev); err != nil {
 		slog.Error("nats: decode timewarp.show", "err", err, "subject", m.Subject)
 	}
+	if ev.Direction != "" {
+		// A direction marks the warp on screen; it never starts one.
+		if s.Timewarp.IsShowing() && (ev.Direction == oe.WarpForward || ev.Direction == oe.WarpBack) {
+			s.timewarpDirection.Store(ev.Direction)
+		}
+		return
+	}
+	s.timewarpDirection.Store("")
 	s.timewarpNoBackground.Store(ev.NoBackground)
 	s.Timewarp.ShowFor(ev.Username, timewarpDuration)
 }

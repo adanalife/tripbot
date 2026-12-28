@@ -138,6 +138,36 @@ func TestHandleTimewarpShow(t *testing.T) {
 	}
 }
 
+// A show carrying a direction marks the warp on screen: it starts none, a
+// direction the overlay has no mark for is dropped, and the next warp clears it.
+func TestHandleTimewarpShow_Direction(t *testing.T) {
+	s := &Server{Timewarp: newTimewarp()}
+	direction := func() string { d, _ := s.timewarpDirection.Load().(string); return d }
+	send := func(body string) {
+		s.handleTimewarpShow(&nats.Msg{Subject: "tripbot.test.onscreens.timewarp.show", Data: []byte(body)})
+	}
+
+	send(`{"username":"","direction":"back"}`)
+	if s.Timewarp.IsShowing() || direction() != "" {
+		t.Fatalf("a direction with no warp up: showing=%v direction=%q, want neither", s.Timewarp.IsShowing(), direction())
+	}
+
+	send(`{"username":"viewer1"}`)
+	send(`{"username":"","direction":"sideways"}`)
+	if direction() != "" {
+		t.Errorf("direction = %q after an unknown one, want none", direction())
+	}
+	send(`{"username":"","direction":"back"}`)
+	if direction() != "back" || s.Timewarp.Content() != "viewer1" {
+		t.Errorf("direction = %q, credit = %q; want back and the warp's own credit", direction(), s.Timewarp.Content())
+	}
+
+	send(`{"username":"viewer2"}`)
+	if direction() != "" {
+		t.Errorf("direction = %q on the next warp, want it cleared", direction())
+	}
+}
+
 // A timewarp.show with no username still triggers the warp — just with no
 // credit line.
 func TestHandleTimewarpShow_NoUsername(t *testing.T) {

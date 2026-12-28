@@ -60,6 +60,10 @@ type Server struct {
 	// to apply. Server-level rather than a field on the Onscreen: it's styling
 	// for one overlay, not state every overlay has.
 	timewarpNoBackground atomic.Bool
+	// timewarpDirection is the warp's direction mark (a string: oe.WarpForward,
+	// oe.WarpBack, or empty for none), set once the bot knows where the warp
+	// landed and cleared by the next warp.
+	timewarpDirection atomic.Value
 
 	// weatherUntil is the Unix-nano end of a !weather turn, which shows the
 	// weather overlay outside its schedule (see weatherOnTurn).

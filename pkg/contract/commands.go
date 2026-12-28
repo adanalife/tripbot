@@ -56,6 +56,7 @@ var (
 		{"emitted_at", dateType(), true},
 		{"username", strType(), true},
 		{"no_background", boolType(), false},
+		{"direction", strType(), false},
 	}
 	leaderboardShowFields = []field{
 		{"emitted_at", dateType(), true},

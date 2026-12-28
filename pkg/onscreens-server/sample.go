@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	oe "github.com/adanalife/tripbot/pkg/onscreens-events"
 	rot "github.com/adanalife/tripbot/pkg/rotator"
 )
 
@@ -28,6 +29,7 @@ func (s *Server) ShowSample(ctx context.Context) {
 	}))
 	s.Reply.Show(renderReply("mapfan42", "We're near Moab, Utah. Try `!guess` to play along, or `!sunset` to see how much daylight is left."))
 	s.timewarpNoBackground.Store(true)
+	s.timewarpDirection.Store(oe.WarpForward)
 
 	s.refreshSample(time.Now())
 	go func() {

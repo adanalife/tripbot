@@ -40,6 +40,15 @@
     margin-top: 0.18em; opacity: 0.92;
   }
   #warp .tw-credit:empty { display: none; }
+  /* which way the warp went, as a VCR's blinking transport mark over the
+     wordmark; out of the flow so the wordmark stays centered. Empty until the
+     server knows where the warp landed. */
+  #warp .tw-dir {
+    position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+    font-family: sans-serif; font-size: 0.36em; letter-spacing: 0.12em; line-height: 1.4;
+    animation: tw-blink 0.6s steps(2, start) infinite;
+  }
+  @keyframes tw-blink { to { visibility: hidden; } }
   /* .nobg (from the no_background flag in state.json) drops the opaque cover,
      leaving the wordmark and speed-lines over the live video. The cover element
      stays so the streaks keep fading in and out with it — only its fill goes.
@@ -224,7 +233,7 @@
 <!-- Last in the document, so the warp's cover paints over every overlay. -->
 <div id="warp">
   <div class="cover"><div class="streaks" id="tw-streaks"></div></div>
-  <div class="tw">TIMEWARP<span class="tw-credit" id="tw-credit"></span></div>
+  <div class="tw"><span class="tw-dir" id="tw-dir"></span>TIMEWARP<span class="tw-credit" id="tw-credit"></span></div>
 </div>
 {{end}}
 <script>
@@ -290,6 +299,8 @@
   if (warp) {
     var streaks = document.getElementById('tw-streaks');
     var credit = document.getElementById('tw-credit');
+    var dir = document.getElementById('tw-dir');
+    var marks = { forward: '\u25B6\u25B6', back: '\u25C0\u25C0' };
 
     // build the radial speed-lines once; negative delays stagger them so the
     // field is already in motion the instant the cover slams in.
@@ -311,6 +322,8 @@
 
     overlays.timewarp = function (snap) {
       var showing = !!(snap && snap.showing);
+      // The direction arrives mid-warp, so it is read on every poll.
+      dir.textContent = (showing && marks[snap.direction]) || '';
       if (showing && !wasShowing) {
         // Content carries the triggering chatter's username (may be empty).
         // Set it before the rising-edge play() so the credit animates in with
