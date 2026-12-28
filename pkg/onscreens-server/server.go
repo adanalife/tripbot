@@ -42,6 +42,7 @@ type Server struct {
 	Reply        *Onscreen
 	Minimap      *Onscreen
 	RightRotator *Onscreen
+	Stateflag    *Onscreen
 	Timewarp     *Onscreen
 
 	// The corner rotators behind LeftRotator / RightRotator. Kept so copy
@@ -105,6 +106,7 @@ func New(cfg Config) *Server {
 		Minimap:      newMinimap(),
 		GasGauge:     newOnscreen(defaultSleepInterval),
 		RightRotator: right.osc,
+		Stateflag:    newOnscreen(defaultSleepInterval),
 		Timewarp:     newTimewarp(),
 		left:         left,
 		right:        right,

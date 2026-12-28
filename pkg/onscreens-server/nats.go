@@ -51,6 +51,7 @@ func (s *Server) StartNATSSubscribers(ctx context.Context) {
 		{oe.GaugeShowSubject(env, platform), s.handleGaugeShow},
 		{oe.GaugeHideSubject(env, platform), s.handleGaugeHide},
 		{oe.WeatherShowSubject(env, platform), s.handleWeatherShow},
+		{oe.StateflagShowSubject(env, platform), s.handleStateflagShow},
 		{oe.LocationUpdateSubject(env, platform), s.handleLocationUpdate},
 		{oe.RotatorVarSubject(env, platform), s.handleRotatorVar},
 		{oe.RotatorConfigSubject(env, platform), s.handleRotatorConfig},

@@ -7,7 +7,7 @@ import (
 
 // This file declares the *command* registry — the NATS subjects that
 // drive the on-screen overlays (timewarp, middle text, leaderboard, GPS, reply,
-// minimap, gas gauge, weather) plus the location and rotator-config feeds, the
+// minimap, gas gauge, weather, state flag) plus the location and rotator-config feeds, the
 // playout playback commands with the lastplayed record playout keeps, and the
 // OBS browser-source reload,
 // with each payload as a JSON Schema (draft 2020-12). It is emitted as the sibling commands.json by
@@ -71,6 +71,10 @@ var (
 		{"emitted_at", dateType(), true},
 		{"username", strType(), true},
 		{"msg", strType(), true},
+	}
+	stateflagShowFields = []field{
+		{"emitted_at", dateType(), true},
+		{"state", strType(), true},
 	}
 	locationUpdateFields = []field{
 		{"emitted_at", dateType(), true},
@@ -201,6 +205,7 @@ func commandsContract() orderedObject {
 			{"gauge_show", commandSubject("gauge", "show", "GaugeShow", gaugeShowFields)},
 			{"gauge_hide", commandSubject("gauge", "hide", "Command", commandFields)},
 			{"weather_show", commandSubject("weather", "show", "Command", commandFields)},
+			{"stateflag_show", commandSubject("stateflag", "show", "StateflagShow", stateflagShowFields)},
 			{"location_update", commandSubject("location", "update", "LocationData", locationUpdateFields)},
 			{"rotator_var", commandSubject("rotator", "var", "RotatorVar", rotatorVarFields)},
 			{"rotator_config", commandSubject("rotator", "config", "RotatorConfig", rotatorConfigFields)},

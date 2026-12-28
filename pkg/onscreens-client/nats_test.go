@@ -131,6 +131,7 @@ func TestEmptyPayloadCommandsPublish(t *testing.T) {
 		{"gps.show", func(c *Client) error { return c.ShowGPSImage(context.Background(), 60) }, "tripbot.stage.onscreens.gps.show.twitch"},
 		{"gps.hide", func(c *Client) error { return c.HideGPSImage(context.Background()) }, "tripbot.stage.onscreens.gps.hide.twitch"},
 		{"weather.show", func(c *Client) error { return c.ShowWeather(context.Background()) }, "tripbot.stage.onscreens.weather.show.twitch"},
+		{"stateflag.show", func(c *Client) error { return c.ShowStateflag(context.Background(), "Utah") }, "tripbot.stage.onscreens.stateflag.show.twitch"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

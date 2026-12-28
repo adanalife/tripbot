@@ -25,6 +25,7 @@ func TestSubjects(t *testing.T) {
 		{"minimap.show", MinimapShowSubject("staging", "twitch"), "tripbot.staging.onscreens.minimap.show.twitch"},
 		{"minimap.hide", MinimapHideSubject("staging", "twitch"), "tripbot.staging.onscreens.minimap.hide.twitch"},
 		{"weather.show", WeatherShowSubject("staging", "twitch"), "tripbot.staging.onscreens.weather.show.twitch"},
+		{"stateflag.show", StateflagShowSubject("staging", "twitch"), "tripbot.staging.onscreens.stateflag.show.twitch"},
 		{"location.update", LocationUpdateSubject("prod", "youtube"), "tripbot.prod.onscreens.location.update.youtube"},
 		{"rotator.var", RotatorVarSubject("prod", "twitch"), "tripbot.prod.onscreens.rotator.var.twitch"},
 	}

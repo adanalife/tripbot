@@ -283,6 +283,27 @@
         ]
       }
     },
+    "stateflag_show": {
+      "subject": "tripbot.{env}.onscreens.stateflag.show.{platform}",
+      "transport": "core",
+      "schema": {
+        "type": "object",
+        "title": "StateflagShow",
+        "properties": {
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emitted_at",
+          "state"
+        ]
+      }
+    },
     "location_update": {
       "subject": "tripbot.{env}.onscreens.location.update.{platform}",
       "transport": "core",
