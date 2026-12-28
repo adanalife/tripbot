@@ -172,6 +172,8 @@ func (s *Server) Start(ctx context.Context) error {
 	// stored events rows of the asked-for kinds, paged newest-first, for the
 	// console's audit page.
 	r.Handle("/api/events", httpmw.Tagged("/api/events", eventLogHandler)).Methods("GET")
+	// one moderator's chat-delete tally, for the console's moderation score.
+	r.Handle("/api/moderation/score", httpmw.Tagged("/api/moderation/score", moderationScoreHandler)).Methods("GET")
 	// one clip's record, for the console's video page.
 	r.Handle("/api/videos/{id}", httpmw.Tagged("/api/videos/{id}", videoHandler)).Methods("GET")
 	// the operator's marks on a moment of a clip: a star, or a bad GPS point.
