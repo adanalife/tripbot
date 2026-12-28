@@ -54,6 +54,7 @@ var graduated = map[string]bool{
 	SlugTimewarp:     true,
 	SlugGPS:          true,
 	SlugMinimap:      true,
+	SlugStateflag:    true,
 }
 
 // hideUngraduated blanks every overlay in views that production doesn't show
