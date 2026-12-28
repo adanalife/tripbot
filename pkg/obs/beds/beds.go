@@ -177,6 +177,10 @@ type Store struct {
 	mu      sync.Mutex
 	bed     Bed
 	station string // radio station id the radio bed plays
+	// saveStation persists the tuned station, and savedStation is the last one
+	// it holds. Nil keeps the station in memory only.
+	saveStation  func(ctx context.Context, station string) error
+	savedStation string
 	// voicing is which car-hum render the CarHum bed plays. Like station it
 	// survives a switch away, so the bed returns to the one chosen.
 	voicing   string
@@ -277,6 +281,39 @@ func NewStore(o OBS, bed Bed, musicDir, platform string) *Store {
 func (s *Store) WithIndex(path string) *Store {
 	s.indexFile = path
 	return s
+}
+
+// WithStation tunes the store to the station saved before a restart and saves
+// later tunes through save. OBS boots on the album, which names no station, so
+// the saved one is all that remembers the choice then; whenever OBS does report
+// a station, Detect prefers that. A saved station that has left the list, or
+// gone private, leaves the default standing.
+func (s *Store) WithStation(saved string, save func(ctx context.Context, station string) error) *Store {
+	s.saveStation, s.savedStation = save, saved
+	if SelectableStation(saved) {
+		s.station = saved
+	}
+	return s
+}
+
+// rememberStation saves the tuned station if it isn't the one already saved. A
+// failed save only costs the next restart its station, so it is logged, not
+// returned.
+func (s *Store) rememberStation(ctx context.Context) {
+	s.mu.Lock()
+	station := s.station
+	skip := s.saveStation == nil || station == s.savedStation || !SelectableStation(station)
+	s.mu.Unlock()
+	if skip {
+		return
+	}
+	if err := s.saveStation(ctx, station); err != nil {
+		slog.WarnContext(ctx, "background audio: could not save the station", "err", err, "station", station)
+		return
+	}
+	s.mu.Lock()
+	s.savedStation = station
+	s.mu.Unlock()
 }
 
 // Current reports the selected bed; the track is always "", since only the
@@ -383,8 +420,9 @@ func (s *Store) Detect(ctx context.Context) {
 	local, _ := settings["is_local_file"].(bool)
 	s.mu.Lock()
 	s.bed = bed
-	if station := stationFromURL(url); station != "" {
-		s.station = station
+	reported := stationFromURL(url)
+	if reported != "" {
+		s.station = reported
 	}
 	// The drone file names the voicing, the way the `input` URL names the
 	// station. "" covers both a non-drone file and the watchdog's fallback copy,
@@ -410,6 +448,9 @@ func (s *Store) Detect(ctx context.Context) {
 	station, fallback := s.station, s.fallback
 	s.mu.Unlock()
 	s.record()
+	if reported != "" {
+		s.rememberStation(ctx)
+	}
 	if loadErr != nil {
 		slog.WarnContext(ctx, "background audio: fallback album is live but its play order is empty",
 			"err", loadErr)
@@ -622,6 +663,9 @@ func (s *Store) applyPending(ctx context.Context, sw Switch, gen uint64) error {
 	s.landing = false
 	s.clearPendingLocked(gen)
 	s.mu.Unlock()
+	if sw.Bed == Radio {
+		s.rememberStation(ctx)
+	}
 	slog.InfoContext(ctx, "background audio: switch applied", "bed", sw.Bed,
 		"station", sw.Station, "voicing", sw.Voicing)
 	return nil

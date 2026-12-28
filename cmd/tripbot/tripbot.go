@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/adanalife/tripbot/pkg/achievements"
+	"github.com/adanalife/tripbot/pkg/bedprefs"
 	"github.com/adanalife/tripbot/pkg/bootstrap"
 	"github.com/adanalife/tripbot/pkg/chatbot"
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
@@ -928,8 +929,16 @@ func (t *Tripbot) startBackgroundAudio(ctx context.Context) {
 	// The station list is mounted from SSM; the store's default station is its
 	// first selectable entry, so it loads before the store is built.
 	beds.LoadStations(beds.RadioStationsFile)
+	prefs := bedprefs.New(database.GormDB())
+	saved, err := prefs.Station(ctx, t.cfg.Platform)
+	if err != nil {
+		slog.WarnContext(ctx, "background audio: could not load the saved station", "err", err)
+	}
 	t.beds = beds.NewStore(beds.RealOBS{}, beds.Radio, "", t.cfg.Platform).
-		WithIndex(beds.MusicIndexFile)
+		WithIndex(beds.MusicIndexFile).
+		WithStation(saved, func(ctx context.Context, station string) error {
+			return prefs.SaveStation(ctx, t.cfg.Platform, station)
+		})
 	t.srv.SetBeds(t.beds) // the console's /api/audio reads + switches through it
 	t.app.Beds = t.beds   // and !audio, so chat and console report the same bed
 }

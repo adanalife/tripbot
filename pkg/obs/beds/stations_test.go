@@ -149,3 +149,55 @@ func TestStationList_FollowsTheFile(t *testing.T) {
 		t.Fatalf("a corrupt rewrite should keep the last list, got %+v", got)
 	}
 }
+
+// Restarting the bot and OBS together boots OBS on the album, which names no
+// station, so the tuned one has to come back from what was saved.
+func TestWithStation_SurvivesARestartOntoTheAlbum(t *testing.T) {
+	ctx := context.Background()
+	dir := shareDir(t, 2)
+	var saved string
+	saves := 0
+	save := func(_ context.Context, station string) error {
+		saved = station
+		saves++
+		return nil
+	}
+	boot := &fakeOBS{settings: map[string]any{
+		"is_local_file": true,
+		"local_file":    filepath.Join(dir, "fifty-horizons", "a track.mp3"),
+	}}
+
+	// A default nobody chose isn't saved, so it can still change.
+	s := NewStore(boot, Radio, dir, "twitch").WithStation("", save)
+	s.Detect(ctx)
+	if saves != 0 {
+		t.Fatalf("booting on the default saved %q", saved)
+	}
+	if err := s.SetStation(ctx, "lofi"); err != nil {
+		t.Fatal(err)
+	}
+
+	s = NewStore(boot, Radio, dir, "twitch").WithStation(saved, save)
+	s.Detect(ctx)
+	if err := s.SwapToRadio(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if boot.url != "https://radio.example/lofi" {
+		t.Fatalf("after the restart the radio tuned %q; want lofi", boot.url)
+	}
+
+	// A station OBS reports beats the saved one, and is saved once in its place.
+	saves = 0
+	live := &fakeOBS{settings: map[string]any{"is_local_file": false, "input": "https://radio.example/jazz.mp3"}}
+	s = NewStore(live, Radio, dir, "twitch").WithStation(saved, save)
+	s.Detect(ctx)
+	s.Detect(ctx)
+	if s.Station() != "jazz" || saved != "jazz" || saves != 1 {
+		t.Fatalf("station %q, saved %q in %d saves; want jazz saved once", s.Station(), saved, saves)
+	}
+
+	// A saved station that left the list falls back to the default.
+	if s = NewStore(boot, Radio, dir, "twitch").WithStation("gone", save); s.Station() != DefaultStation() {
+		t.Fatalf("station = %q; want the default", s.Station())
+	}
+}
