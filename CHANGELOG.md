@@ -9,6 +9,12 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.34.1] — 2026-12-28
+
+### Onscreens
+
+- The minimap, the state flag and the rotators' location move as soon as the clip changes, instead of up to a minute later ([#1972](https://github.com/adanalife/tripbot/pull/1972))
+
 ## [v6.34.0] — 2026-12-28
 
 ### Chatbot
