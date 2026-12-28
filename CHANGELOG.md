@@ -9,6 +9,24 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.34.0] — 2026-12-28
+
+### Chatbot
+
+- A viewer's shared Twitch watch streak reaches the console's chat panel (needs `user:read:chat` on the broadcaster grant) ([#1968](https://github.com/adanalife/tripbot/pull/1968))
+
+### Onscreens
+
+- The state flag is back as the `stateflag` overlay: `!state` and a solved `!guess` put the flag of the state just named on the HUD for ten seconds. ([#1965](https://github.com/adanalife/tripbot/pull/1965))
+
+### Console / API
+
+- `GET /api/moderation/score` tallies one moderator's chat deletes — total, today, day streak and fastest delete — from the console's audit rows. ([#1969](https://github.com/adanalife/tripbot/pull/1969))
+
+### Fixes
+
+- The radio station a platform is tuned to survives a restart, instead of reverting to the first station in the list. ([#1966](https://github.com/adanalife/tripbot/pull/1966))
+
 ## [v6.33.0] — 2026-12-26
 
 ### Chatbot
