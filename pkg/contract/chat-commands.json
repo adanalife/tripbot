@@ -365,6 +365,15 @@
       ]
     },
     {
+      "trigger": "!passport",
+      "aliases": [
+        "!stamps"
+      ],
+      "platforms": [
+        "twitch"
+      ]
+    },
+    {
       "trigger": "!realmiles",
       "aliases": [
         "!odometer"

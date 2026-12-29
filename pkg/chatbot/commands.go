@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/achievements"
 	"github.com/adanalife/tripbot/pkg/database"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/feature"
@@ -1067,6 +1068,37 @@ func (a *App) realMilesCmd(ctx context.Context, user *users.User, _ []string) {
 		return
 	}
 	a.Reply(ctx, fmt.Sprintf("@%s the van has driven %.1f real road miles while you watched 🚐", user.Username, total))
+}
+
+// passportCmd is a viewer's state-visit collection in one line: how many of
+// the states the stream has aired they hold a stamp for, and how many
+// achievements they have earned. It names a state only for a viewer holding
+// more than one stamp: a lone stamp is the state on screen, which is the
+// answer to !guess.
+func (a *App) passportCmd(ctx context.Context, user *users.User, _ []string) {
+	slog.InfoContext(ctx, "ran !passport", "username", user.Username)
+	states, err := achievements.StateDaysFor(ctx, a.platform(), user.Username)
+	if err != nil {
+		slog.ErrorContext(ctx, "passport read failed", "err", err)
+		a.Reply(ctx, "I couldn't find your passport right now, sorry!")
+		return
+	}
+	if len(states) == 0 {
+		a.Reply(ctx, fmt.Sprintf("@%s your passport has no stamps yet — you collect one for every state the van drives through while you're in chat 🛂", user.Username))
+		return
+	}
+	msg := fmt.Sprintf("@%s 🛂 passport stamps: %d", user.Username, len(states))
+	// The aired count and the achievement count are garnish: the line stands without them.
+	if aired, err := achievements.StatesAired(ctx, a.platform()); err == nil && aired >= len(states) {
+		msg += fmt.Sprintf(" of the %d states shown so far", aired)
+	}
+	if earned, err := achievements.EarnedBy(ctx, a.platform(), user.Username); err == nil && len(earned) > 0 {
+		msg += fmt.Sprintf(" · achievements: %d", len(earned))
+	}
+	if len(states) > 1 {
+		msg += fmt.Sprintf(" · most days in %s (%d)", states[0].State, states[0].Days)
+	}
+	a.Reply(ctx, msg)
 }
 
 func (a *App) bonusMilesCmd(ctx context.Context, user *users.User, _ []string) {
