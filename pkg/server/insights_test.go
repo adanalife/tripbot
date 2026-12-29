@@ -351,7 +351,7 @@ func TestGatherCommandInsights_PrevRank(t *testing.T) {
 	}
 	unknown("!y", today)
 
-	got, err := gatherCommandInsights(context.Background(), 7, now)
+	got, err := gatherCommandInsights(context.Background(), 7, unknownCommandsShown, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1452,6 +1452,32 @@ func TestInsightsHandlers_Bucket(t *testing.T) {
 		}
 		if rec := insightsGET(t, path, handler); strings.Contains(rec.Body.String(), `"series"`) {
 			t.Errorf("%s without bucket carries a series: %s", path, rec.Body.String())
+		}
+	}
+}
+
+// ?unknown sets how many unknown tokens come back, most-typed first.
+func TestGatherCommandInsights_UnknownLimit(t *testing.T) {
+	db := testdb.New(t)
+	seedUser(t, db, "cmd_alice", false)
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	for i, tok := range []string{"!x", "!y", "!z"} {
+		for n := range 3 - i {
+			seedEvent(t, db, "cmd_alice", "command_refused", `{"command":"`+tok+`","reason":"unknown"}`,
+				now.Add(-time.Hour+time.Duration(i*10+n)*time.Second))
+		}
+	}
+	for limit, want := range map[int][]string{2: {"!x", "!y"}, 3: {"!x", "!y", "!z"}} {
+		got, err := gatherCommandInsights(context.Background(), 7, limit, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var typed []string
+		for _, c := range got.UnknownCommands {
+			typed = append(typed, c.Typed)
+		}
+		if !slices.Equal(typed, want) {
+			t.Errorf("limit %d: unknown = %v, want %v", limit, typed, want)
 		}
 	}
 }
