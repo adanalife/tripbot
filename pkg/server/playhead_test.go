@@ -81,3 +81,20 @@ func TestMapPlayheadHandler_NoPlayer(t *testing.T) {
 		t.Errorf("code = %d, want 503", code)
 	}
 }
+
+// The countdown is measured from the playhead, not from the clip's start.
+func TestMapPlayheadHandler_NextState(t *testing.T) {
+	withClipTrack(t, nil)
+	saved := clipNextState
+	t.Cleanup(func() { clipNextState = saved })
+	clipNextState = func(video.Video, context.Context) (string, time.Duration, bool) {
+		return "Idaho", 10 * time.Minute, true
+	}
+	s := New(nil)
+	s.SetPlayhead(fixedPlayhead{video.Video{Slug: "2018_0514_224801_080", State: "Utah"}, 90 * time.Second})
+
+	_, got := getPlayhead(t, s)
+	if got.NextState == nil || got.NextState.State != "Idaho" || got.NextState.InS != 510 {
+		t.Errorf("next_state = %+v, want Idaho in 510s", got.NextState)
+	}
+}
