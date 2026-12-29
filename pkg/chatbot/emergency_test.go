@@ -318,3 +318,49 @@ func TestPublishMilesLeader(t *testing.T) {
 		}
 	}
 }
+
+// The new-here switch publishes the overlay's explainer while it is on and
+// withdraws it (an empty value) when it is off.
+func TestPublishNewHere(t *testing.T) {
+	for on, want := range map[bool]string{
+		true:  fmt.Sprintf("SetRotatorVar(%q, %q)", "new_here", newHereOverlay),
+		false: `SetRotatorVar("new_here", "")`,
+	} {
+		app := newTestApp(video.Video{})
+		overlay := &recordingOnscreens{}
+		app.Onscreens = overlay
+		app.Flags = &recordingFlags{Set: map[string]bool{newHereFlagKey: on}}
+
+		app.PublishNewHere(context.Background())
+
+		if fmt.Sprint(overlay.Calls) != fmt.Sprint([]string{want}) {
+			t.Errorf("on=%v: overlay = %v, want [%s]", on, overlay.Calls, want)
+		}
+	}
+}
+
+// The chat explainer is silent with the switch off, and names !guess only
+// where that command exists.
+func TestSayNewHere(t *testing.T) {
+	for _, tc := range []struct {
+		platform string
+		on       bool
+		want     []string
+	}{
+		{platformTwitch, false, nil},
+		{platformTwitch, true, []string{newHereChat + newHereGuessHint}},
+		{platformYouTube, true, []string{newHereChat}},
+	} {
+		app := newTestApp(video.Video{})
+		chat := &recordingChat{}
+		app.Chat = chat
+		app.Platform = tc.platform
+		app.Flags = &recordingFlags{Set: map[string]bool{newHereFlagKey: tc.on}}
+
+		app.SayNewHere(context.Background())
+
+		if fmt.Sprint(chat.Says) != fmt.Sprint(tc.want) {
+			t.Errorf("%s on=%v: says = %v, want %v", tc.platform, tc.on, chat.Says, tc.want)
+		}
+	}
+}

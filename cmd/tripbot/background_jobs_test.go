@@ -27,6 +27,8 @@ var neutralJobs = []string{
 	"chatbot.Chatter",
 	"video.LocationFeed",
 	"events.OnscreensDeploy",
+	"chatbot.PublishNewHere",
+	"chatbot.SayNewHere",
 }
 
 // twitchOnlyJobs each need something only Twitch has. Session and presence

@@ -1402,6 +1402,9 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		}, gocron.WithStartAt(gocron.WithStartImmediately()))
 	}
 
+	// The new-here switch is per platform, so every instance runs its two halves.
+	t.addJob(time.Minute, "chatbot.PublishNewHere", t.app.PublishNewHere, gocron.WithStartAt(gocron.WithStartImmediately()))
+	t.addJob(5*time.Minute, "chatbot.SayNewHere", t.app.SayNewHere)
 	if !t.platformIsTwitch() {
 		// Twitch-sourced jobs stay off non-Twitch instances: session/presence
 		// tracking reads Twitch chatters (YouTube presence is not tracked),

@@ -54,6 +54,7 @@ func (s *Server) refreshSample(now time.Time) {
 		"weather":  "Partly cloudy, 71°F",
 		"sunset":   "8:21 PM",
 	}, now)
+	liveVars.set("new_here", rot.ExpandExamples(newHereLine.Text), 2*sampleEvery, now)
 	s.showWeatherUntil(now.Add(2 * sampleEvery))
 	s.setMinimap(true, now)
 	s.plotMinimap(38.57, -109.55, "Utah", now)

@@ -102,6 +102,12 @@ var (
 	rightLiveLine = rot.Message{Text: "📅 $date", Weight: liveDataWeight}
 )
 
+// newHereLine is the left corner's explainer for a crowd of first-time viewers.
+// tripbot publishes $new_here only while its new-here switch is on, so the line
+// is ineligible the rest of the time. The weight puts it on screen for roughly
+// half of that corner's rotations against the default pools.
+var newHereLine = rot.Message{Text: "$new_here", Weight: 12}
+
 // newCornerRotator configures one corner, seeded with copy — the copy compiled
 // into the binary at startup, console-edited copy once RestoreRotatorCopy has
 // run. The caller pairs the two corners as siblings and calls start().
@@ -194,15 +200,20 @@ func (r *rotator) content() string {
 // plus this corner's live-data line on an instance that can't surface a command
 // result, otherwise the full command-hint pool. The live line is appended
 // unconditionally — it's written in $variables like any other line, so Pick drops
-// it on its own whenever the clip data is missing or stale.
+// it on its own whenever the clip data is missing or stale. The left corner
+// carries newHereLine in either state, on the same terms.
 func (r *rotator) pool(cp *rotatorCopy) []rot.Message {
+	var fixed []rot.Message
+	if r.kind == "left-rotator" {
+		fixed = append(fixed, newHereLine)
+	}
 	if !r.promoMode() {
-		return cp.messages
+		return append(fixed, cp.messages...)
 	}
-	if r.liveLine.Text == "" {
-		return cp.promoMessages
+	if r.liveLine.Text != "" {
+		fixed = append(fixed, r.liveLine)
 	}
-	return append([]rot.Message{r.liveLine}, cp.promoMessages...)
+	return append(fixed, cp.promoMessages...)
 }
 
 // siblingCommands is the set of !command tokens the other corner is currently
