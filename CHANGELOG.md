@@ -9,6 +9,21 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.36.0] — 2026-12-30
+
+### Console / API
+
+- **YouTube's audience is sampled too.** The YouTube instance now writes a `viewer_samples` row a minute from the gateway's `GET /v1/viewers`, so the viewer series, the per-clip audience and the per-state figures have a second platform. Those rows carry no chatter total (migration 083 makes `viewer_samples.count` nullable), so the chatter averages, the peak-chatters figure and the footage panel's `platforms` list read only the rows that counted chat. ([#1982](https://github.com/adanalife/tripbot/pull/1982))
+
+### Fixes
+
+- A chat line Twitch throttles is no longer dropped: the bot waits out the refill the gateway names and sends it once more. ([#1985](https://github.com/adanalife/tripbot/pull/1985))
+
+### CI / Tooling
+
+- The clip-slug date parser has a fuzz target (`FuzzSlugDate`), so the scheduled fuzz run covers the last hand-written parser of pipeline-supplied names. ([#1983](https://github.com/adanalife/tripbot/pull/1983))
+- A test replays a burst of 100 chat commands behind a slow platform and checks that `tripbot_chat_wait_seconds` stays flat. ([#1986](https://github.com/adanalife/tripbot/pull/1986))
+
 ## [v6.35.0] — 2026-12-30
 
 ### Console / API
