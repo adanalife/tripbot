@@ -1407,7 +1407,11 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		// tracking reads Twitch chatters (YouTube presence is not tracked),
 		// the leaderboards back excluded commands, the subscriber /
 		// follower polls hit Helix, and the token reload reads Twitch
-		// oauth_tokens rows this instance never holds.
+		// oauth_tokens rows this instance never holds. The audience is the
+		// one reading every platform can have, so it is sampled here on the
+		// session tick's cadence; a platform whose gateway reports no viewer
+		// count writes nothing.
+		t.addJob(61*time.Second, "users.SampleAudience", t.sessions.SampleAudience)
 		return
 	}
 	// A tick that outlasts its interval is skipped, not run beside the next:
