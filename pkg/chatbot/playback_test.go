@@ -2,6 +2,7 @@ package chatbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -860,5 +861,129 @@ func TestFindCmd_StateNameJumps(t *testing.T) {
 
 	if len(recVideo.Calls) == 0 || recVideo.Calls[0] != `FindRandomByState("New York")` {
 		t.Errorf("!find New York should jump via FindRandomByState, got calls %v", recVideo.Calls)
+	}
+}
+
+// failingPlayout refuses every handoff that starts a new clip.
+type failingPlayout struct{ noopPlayout }
+
+func (failingPlayout) PlayRandom(_ context.Context) error { return errors.New("playout down") }
+func (failingPlayout) PlayFileInPlaylist(_ context.Context, _ string) error {
+	return errors.New("playout down")
+}
+
+// A handoff Playout refuses is not a jump: chat is not told one happened, the
+// current clip is not re-read, and the caller keeps their turn — the cooldown
+// is stamped only by a jump that landed.
+func TestJumpAndDaytime_PlayoutRefusalIsNotAJump(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		run     func(a *App)
+		want    string
+		notWant string
+	}{
+		{"daytime", func(a *App) { a.daytimeCmd(context.Background(), newAdminUser(), nil) },
+			"couldn't skip to daytime", "next morning"},
+		{"jump", func(a *App) { a.jumpCmd(context.Background(), newAdminUser(), []string{"utah"}) },
+			"Usage: !jump [state]", "Jumping"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enablePlayback(t)
+			app := newTestApp(video.Video{})
+			recVideo := &recordingVideo{
+				DaytimeVid: video.Video{Slug: "2018_0515_120000_009"},
+				RandomVid:  video.Video{Slug: "2018_0601_120000_001", State: "Utah"},
+			}
+			recIRC := &recordingChat{}
+			app.Video = recVideo
+			app.Playout = failingPlayout{}
+			app.Chat = recIRC
+
+			runAsAdmin(t, func() {
+				tc.run(app)
+				if !lastTimewarpTime().IsZero() {
+					t.Error("a refused handoff stamped the warp cooldown")
+				}
+			})
+
+			if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], tc.want) ||
+				strings.Contains(recIRC.Says[0], tc.notWant) {
+				t.Errorf("replies = %v, want one containing %q", recIRC.Says, tc.want)
+			}
+			for _, c := range recVideo.Calls {
+				if c == "GetCurrentlyPlaying()" {
+					t.Errorf("re-read the current clip after a refused handoff: %v", recVideo.Calls)
+				}
+			}
+		})
+	}
+}
+
+// A lookup failure other than "no daytime ahead" gets the apology, not the
+// enjoy-the-night line, and never reaches Playout.
+func TestDaytimeCmd_LookupError(t *testing.T) {
+	enablePlayback(t)
+	app := newTestApp(video.Video{})
+	recPlayout := &recordingPlayout{}
+	recIRC := &recordingChat{}
+	app.Video = &recordingVideo{DaytimeErr: errors.New("connection reset")}
+	app.Playout = recPlayout
+	app.Chat = recIRC
+
+	runAsAdmin(t, func() {
+		app.daytimeCmd(context.Background(), newAdminUser(), nil)
+	})
+
+	if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], "couldn't skip to daytime") {
+		t.Errorf("replies = %v, want the apology", recIRC.Says)
+	}
+	if len(recPlayout.Calls) != 0 {
+		t.Errorf("expected no Playout calls, got %v", recPlayout.Calls)
+	}
+}
+
+// A warp still happens, and is still recorded, when Playout errors on the
+// shuffle or no event recorder is wired.
+func TestTimewarp_SurvivesPlayoutErrorAndNoEvents(t *testing.T) {
+	enablePlayback(t)
+	app := newTestApp(video.Video{})
+	recEvents := &recordingEvents{}
+	app.Playout = failingPlayout{}
+	app.Events = recEvents
+
+	runAsAdmin(t, func() {
+		app.timewarp(context.Background(), "viewer1", events.WarpSourceCommand)
+		if lastTimewarpTime().IsZero() {
+			t.Error("the warp did not stamp the cooldown")
+		}
+		app.Events = nil
+		app.timewarp(context.Background(), "viewer1", events.WarpSourceCommand)
+	})
+
+	if len(recEvents.Timewarps) != 1 || recEvents.Timewarps[0].Source != events.WarpSourceCommand {
+		t.Errorf("recorded warps = %+v, want one from the command", recEvents.Timewarps)
+	}
+}
+
+func TestSecretInfoCmd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		vid  video.Video
+		want string
+	}{
+		{"located", video.Video{Slug: "2018_0514_224801_013", Lat: 40.5, Lng: -111.25},
+			"currently playing: 2018_0514_224801_013, playtime: 0s, lat: 40.500000, lng: -111.250000"},
+		{"flagged", video.Video{Slug: "2018_0514_224801_013", Flagged: true},
+			"currently playing: 2018_0514_224801_013, playtime: 0s, err: video is flagged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newTestApp(tc.vid)
+			recIRC := &recordingChat{}
+			app.Chat = recIRC
+			app.secretInfoCmd(context.Background(), newAdminUser(), nil)
+			if len(recIRC.Says) != 1 || recIRC.Says[0] != tc.want {
+				t.Errorf("replies = %q, want %q", recIRC.Says, tc.want)
+			}
+		})
 	}
 }
