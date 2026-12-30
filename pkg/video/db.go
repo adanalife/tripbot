@@ -349,3 +349,52 @@ func CorpusStats(ctx context.Context) ([]CorpusStat, error) {
 		Scan(&out).Error
 	return out, err
 }
+
+// nextStateQuery walks the next_vid chain from a clip to the first unflagged
+// clip in another state, and totals the length of every clip that airs before
+// it, the starting one included. A clip's length is its track's last fix, or
+// three minutes without one, the same measure as viewstats.PlayMilesSQL. The
+// hop cap bounds a chain that loops or never leaves the state.
+const nextStateQuery = `
+	WITH RECURSIVE walk AS (
+		SELECT v.id, v.next_vid, v.state, v.flagged, 0 AS hops
+		FROM videos v WHERE v.id = @start
+		UNION ALL
+		SELECT n.id, n.next_vid, n.state, n.flagged, w.hops + 1
+		FROM walk w
+		JOIN videos n ON n.id = w.next_vid
+		WHERE w.hops < 2000 AND (w.hops = 0 OR w.flagged OR w.state = '' OR w.state = @state)
+	), hit AS (
+		SELECT hops, state FROM walk
+		WHERE hops > 0 AND NOT flagged AND state <> '' AND state <> @state
+		ORDER BY hops LIMIT 1
+	)
+	SELECT hit.state, SUM(COALESCE(
+		(SELECT NULLIF(MAX(c.ts_sec), 0) FROM video_coords c
+		 WHERE c.video_id = w.id AND c.ts_sec IS NOT NULL), 180)) AS seconds
+	FROM hit
+	JOIN walk w ON w.hops < hit.hops AND (w.hops = 0 OR NOT w.flagged)
+	GROUP BY hit.state`
+
+// NextState is the state the footage reaches next if nothing interrupts it,
+// and how long the clips before it run, counted from the start of this one.
+// ok is false when this clip has no state or the chain ahead never leaves it.
+func (v Video) NextState(ctx context.Context) (state string, until time.Duration, ok bool) {
+	if v.State == "" {
+		return "", 0, false
+	}
+	var row struct {
+		State   string
+		Seconds float64
+	}
+	res := database.GormDB().WithContext(ctx).
+		Raw(nextStateQuery, sql.Named("start", v.ID), sql.Named("state", v.State)).Scan(&row)
+	if res.Error != nil {
+		slog.ErrorContext(ctx, "next-state walk failed", "err", res.Error, "video_id", v.ID)
+		return "", 0, false
+	}
+	if res.RowsAffected == 0 {
+		return "", 0, false
+	}
+	return row.State, time.Duration(row.Seconds * float64(time.Second)), true
+}

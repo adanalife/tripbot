@@ -21,6 +21,9 @@ type Playhead interface {
 var clipTrack = video.Track
 var clipSourceTrack = video.SourceTrack
 
+// clipNextState is the seam for the walk to the next state line.
+var clipNextState = video.Video.NextState
+
 // clipTracks is the same seam for a list of clips, read in one query.
 var clipTracks = video.Tracks
 
@@ -34,10 +37,19 @@ func (s *Server) SetPlayhead(p Playhead) {
 // playheadResponse is the clip on screen, the playhead's offset into it, and
 // its track as [sec, lat, lng] triples in clip order. Track is empty for a
 // clip with no believable one, and the console keeps its clip-level pin.
+// NextState is absent when the footage ahead never leaves the state on screen.
 type playheadResponse struct {
-	File    string       `json:"file"`
-	OffsetS float64      `json:"offset_s"`
-	Track   [][3]float64 `json:"track"`
+	File      string         `json:"file"`
+	OffsetS   float64        `json:"offset_s"`
+	Track     [][3]float64   `json:"track"`
+	NextState *nextStateLine `json:"next_state,omitempty"`
+}
+
+// nextStateLine is the state the footage crosses into next and the seconds of
+// playback until it does, if nothing moves the playhead first.
+type nextStateLine struct {
+	State string  `json:"state"`
+	InS   float64 `json:"in_s"`
 }
 
 // mapPlayheadHandler serves GET /api/map/playhead for the console's map, which
@@ -57,6 +69,9 @@ func (s *Server) mapPlayheadHandler(w http.ResponseWriter, r *http.Request) {
 	resp := playheadResponse{File: vid.File(), OffsetS: at.Seconds(), Track: [][3]float64{}}
 	for _, p := range clipTrack(r.Context(), vid) {
 		resp.Track = append(resp.Track, [3]float64{p.Sec, p.Lat, p.Lng})
+	}
+	if state, until, ok := clipNextState(vid, r.Context()); ok {
+		resp.NextState = &nextStateLine{State: state, InS: max(0, (until - at).Seconds())}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
