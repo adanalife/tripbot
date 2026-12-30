@@ -56,6 +56,14 @@ func (g gatewayChat) send(msg, parentID string) {
 		msg = strings.TrimPrefix(msg, "/me ")
 	}
 	err := g.client.SendChatReply(context.Background(), g.identity, msg, parentID)
+	var limited *gateway.RateLimitedError
+	if errors.As(err, &limited) {
+		// The platform's budget is spent: wait out the refill and send once
+		// more. The caller is the send queue's one goroutine, so the wait
+		// holds every later line too, none of which could go out sooner.
+		time.Sleep(min(max(limited.RetryAfter, time.Second), sendWindow))
+		err = g.client.SendChatReply(context.Background(), g.identity, msg, parentID)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, gateway.ErrNoBroadcast), errors.Is(err, gateway.ErrUpstreamUnavailable):
