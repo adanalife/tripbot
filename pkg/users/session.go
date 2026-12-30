@@ -144,6 +144,19 @@ func (s *Sessions) UpdateSession(ctx context.Context) {
 	s.loginAll(ctx, arrived)
 }
 
+// SampleAudience records how many people are watching on an instance that
+// tracks no chatters, so its platform has a viewer series beside Twitch's. A
+// tick with no reading writes nothing: a platform whose gateway reports no
+// viewer count would otherwise fill the table with rows that say nothing.
+func (s *Sessions) SampleAudience(ctx context.Context) {
+	s.source.UpdateAudience()
+	audience := s.source.Audience()
+	if !audience.Reported {
+		return
+	}
+	viewstats.RecordAudience(ctx, s.cfg, audience, s.currentVideoID(), s.chatMessages())
+}
+
 // LoginIfNecessary checks the list of currently-logged in users and will
 // run login() if this user isn't currently logged in
 func (s *Sessions) LoginIfNecessary(ctx context.Context, username string) User {

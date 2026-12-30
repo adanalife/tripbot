@@ -565,8 +565,8 @@ SELECT s.video_id,
        COALESCE(p.plays, 0)                       AS plays,
        COALESCE(p.closed_plays, 0)                AS closed_plays,
        ROUND(p.avg_played_seconds::numeric, 0)::float8 AS avg_played_seconds,
-       ROUND(s.avg_chatters::numeric, 1)::float8  AS avg_chatters,
-       s.max_chatters,
+       ROUND(COALESCE(s.avg_chatters, 0)::numeric, 1)::float8 AS avg_chatters,
+       COALESCE(s.max_chatters, 0)                AS max_chatters,
        s.samples,
        ROUND(s.avg_viewers::numeric, 1)::float8   AS avg_viewers,
        s.max_viewers,
@@ -577,7 +577,7 @@ SELECT s.video_id,
 FROM samples s
 LEFT JOIN plays p ON p.video_id = s.video_id
 LEFT JOIN videos v ON v.id = s.video_id
-ORDER BY s.avg_chatters DESC, s.video_id
+ORDER BY s.avg_chatters DESC NULLS LAST, s.video_id
 LIMIT @limit`
 
 // footageShown is how many clips the board lists; the previous board reads
@@ -595,6 +595,7 @@ const footagePlatformsSQL = `
 SELECT DISTINCT platform
 FROM viewer_samples
 WHERE video_id IS NOT NULL
+  AND count IS NOT NULL
   AND sampled_at >= @since
 ORDER BY platform`
 

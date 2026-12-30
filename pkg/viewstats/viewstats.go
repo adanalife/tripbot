@@ -55,8 +55,10 @@ type ViewerSample struct {
 	ID       int `gorm:"primaryKey"`
 	Platform string
 	// Count is the chatter total — who has spoken, not who is watching. Kept
-	// for continuity with the series collected before Viewers existed.
-	Count   int
+	// for continuity with the series collected before Viewers existed. nil on
+	// an instance that tracks no chatters, so a chatter average reads only the
+	// rows that counted them.
+	Count   *int
 	VideoID *int
 	// Viewers is the platform's concurrent-viewer count, and Live whether
 	// anything was broadcasting. Both nil when no number was reported, so a
@@ -297,6 +299,16 @@ func checkPeak(ctx context.Context, cfg *c.TripbotConfig, audience Audience) {
 // remembering the last RecordPlay, so a restart doesn't blind the samples
 // taken before the next clip switch.
 func RecordSample(ctx context.Context, cfg *c.TripbotConfig, chatters int, audience Audience, videoID int, chatMessages *int) {
+	recordSample(ctx, cfg, &chatters, audience, videoID, chatMessages)
+}
+
+// RecordAudience is RecordSample for an instance that tracks no chatters: the
+// row carries the audience and the chat tally, and a NULL chatter total.
+func RecordAudience(ctx context.Context, cfg *c.TripbotConfig, audience Audience, videoID int, chatMessages *int) {
+	recordSample(ctx, cfg, nil, audience, videoID, chatMessages)
+}
+
+func recordSample(ctx context.Context, cfg *c.TripbotConfig, chatters *int, audience Audience, videoID int, chatMessages *int) {
 	if cfg.ReadOnly {
 		return
 	}
@@ -316,7 +328,7 @@ func RecordSample(ctx context.Context, cfg *c.TripbotConfig, chatters int, audie
 		sample.Live = &audience.Live
 	}
 	if err := database.GormDB().WithContext(ctx).Create(&sample).Error; err != nil {
-		slog.ErrorContext(ctx, "error recording viewer sample", "err", err, "chatters", chatters)
+		slog.ErrorContext(ctx, "error recording viewer sample", "err", err)
 	}
 }
 
