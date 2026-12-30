@@ -39,6 +39,10 @@ type App struct {
 	// zero value (false) keeps the normal per-platform command-filtered help,
 	// so directly-constructed test Apps are unaffected unless they opt in.
 	botless bool
+	// recentComments is each chatter's latest comment, which a gift's find
+	// effect takes as its query (see effectFind).
+	recentCommentsMu sync.Mutex
+	recentComments   map[string]recentComment
 	// repliesOnScreen routes a command's answer to the reply overlay as well as
 	// to Chat. Set by the Connect* of a platform the bot can read but not post
 	// to, where the overlay is the only place a viewer can see the answer.
