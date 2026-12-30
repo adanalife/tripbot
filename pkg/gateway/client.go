@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +62,19 @@ var (
 	ErrNoBroadcast         = errors.New("no active broadcast")
 	ErrUpstreamUnavailable = errors.New("upstream platform unavailable")
 )
+
+// RateLimitedError is the 429 form of ErrUpstreamUnavailable from a chat send:
+// the platform's budget is spent and refills after RetryAfter, the gateway's
+// Retry-After (zero when it named none).
+type RateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("gateway send-chat: rate limited, retry after %s", e.RetryAfter)
+}
+
+func (e *RateLimitedError) Unwrap() error { return ErrUpstreamUnavailable }
 
 // statusErr classifies a non-2xx gateway response for op, wrapping the sentinel
 // for the states callers are expected to tolerate.
@@ -201,6 +215,10 @@ func (c *Client) sendChat(ctx context.Context, identity, text, parentID string) 
 	}
 	instrumentation.GatewayConnection.Set(true)
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return &RateLimitedError{RetryAfter: time.Duration(max(secs, 0)) * time.Second}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return statusErr("send-chat", resp.StatusCode)
 	}

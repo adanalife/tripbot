@@ -367,6 +367,25 @@ func TestSendChat_ClassifiesToleratedStatuses(t *testing.T) {
 	}
 }
 
+// A throttled send carries the gateway's Retry-After, so the sender can wait
+// out the refill instead of dropping the line.
+func TestSendChat_ThrottleCarriesRetryAfter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	err := New(srv.URL).SendChat(context.Background(), "bot", "hi")
+	var limited *RateLimitedError
+	if !errors.As(err, &limited) {
+		t.Fatalf("err = %v, want a *RateLimitedError", err)
+	}
+	if limited.RetryAfter != 7*time.Second {
+		t.Errorf("RetryAfter = %s, want 7s", limited.RetryAfter)
+	}
+}
+
 // A GET reply classifies the same way as a send: a throttled broadcast lookup
 // is the platform refusing, not a defect.
 func TestActiveBroadcast_ThrottleIsUpstreamUnavailable(t *testing.T) {
