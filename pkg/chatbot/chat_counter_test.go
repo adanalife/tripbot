@@ -45,9 +45,9 @@ var metricReader = sync.OnceValue(func() *metricsdk.ManualReader {
 // waited for its turn; one with no stamp (a polled platform) records nothing,
 // rather than a wait measured from the zero time.
 func TestInboundChat_RecordsTheWaitOfAStampedMessage(t *testing.T) {
-	reader := metricReader()
 	app, _, _ := gatewayPlatformApp(t)
 	p := &gatewayChatPoller{handle: app.HandleMessage}
+	beforeCount, beforeSum := chatWaitObserved(t, app.Platform)
 
 	p.route(context.Background(), gateway.InboundChatMessage{
 		Kind: gateway.KindChat, Author: "viewer", Text: "hi",
@@ -55,22 +55,34 @@ func TestInboundChat_RecordsTheWaitOfAStampedMessage(t *testing.T) {
 	})
 	p.route(context.Background(), gateway.InboundChatMessage{Kind: gateway.KindChat, Author: "viewer", Text: "hi"})
 
+	count, sum := chatWaitObserved(t, app.Platform)
+	if count-beforeCount != 1 || sum-beforeSum < 2 || sum-beforeSum > 60 {
+		t.Fatalf("chat wait recorded %d observations totaling %.1fs, want one of about 2s",
+			count-beforeCount, sum-beforeSum)
+	}
+}
+
+// chatWaitObserved reads tripbot_chat_wait_seconds for one platform: how many
+// waits were recorded and their sum in seconds. The reader is cumulative over
+// the whole test binary, so callers compare a reading taken before with one
+// taken after.
+func chatWaitObserved(t *testing.T, platform string) (count uint64, sum float64) {
+	t.Helper()
 	var rm metricdata.ResourceMetrics
-	if err := reader.Collect(context.Background(), &rm); err != nil {
+	if err := metricReader().Collect(context.Background(), &rm); err != nil {
 		t.Fatalf("collect: %v", err)
 	}
-	var points []metricdata.HistogramDataPoint[float64]
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if m.Name == "tripbot_chat_wait_seconds" {
-				points = m.Data.(metricdata.Histogram[float64]).DataPoints
+			if m.Name != "tripbot_chat_wait_seconds" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+				if got, _ := dp.Attributes.Value("service.platform"); got.AsString() == platform {
+					count, sum = dp.Count, dp.Sum
+				}
 			}
 		}
 	}
-	if len(points) != 1 || points[0].Count != 1 || points[0].Sum < 2 || points[0].Sum > 60 {
-		t.Fatalf("chat wait datapoints = %+v, want one observation of about 2s", points)
-	}
-	if platform, _ := points[0].Attributes.Value("service.platform"); platform.AsString() != app.Platform {
-		t.Errorf("service.platform = %q, want %q", platform.AsString(), app.Platform)
-	}
+	return count, sum
 }
