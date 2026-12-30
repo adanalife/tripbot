@@ -203,7 +203,8 @@ func TestLifetimeStatsHandler_Aggregates(t *testing.T) {
 	vid := seedVideo(t, db, "stats_clip_peak", "", "", nil)
 	seedSample(t, db, vid, 3, base)
 	seedSample(t, db, vid, 9, peakAt)
-	seedSample(t, db, vid, 9, peakAt.Add(time.Minute)) // tie: the earlier peak wins
+	seedSample(t, db, vid, 9, peakAt.Add(time.Minute))  // tie: the earlier peak wins
+	seedAudienceSample(t, db, "youtube", vid, 50, base) // no chatter total: never the peak
 
 	resetLifetimeCache()
 	t.Cleanup(resetLifetimeCache)

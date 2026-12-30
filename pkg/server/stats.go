@@ -106,6 +106,7 @@ FROM videos`
 const peakChattersSQL = `
 SELECT count, sampled_at AS at
 FROM viewer_samples
+WHERE count IS NOT NULL
 ORDER BY count DESC, sampled_at
 LIMIT 1`
 

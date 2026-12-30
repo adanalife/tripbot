@@ -324,10 +324,15 @@ const (
 	commandUsageShown    = 20
 	commandUsagePrev     = 80
 	unknownCommandsShown = 10
-	unknownCommandsPrev  = 40
+	// unknownCommandsMax caps ?unknown, the caller's way to read past the
+	// default list into the tail of rarely-typed tokens.
+	unknownCommandsMax = 200
+	// unknownCommandsPrevFactor sizes the earlier window's list against the
+	// current one, so a token that slipped a few places still finds its old rank.
+	unknownCommandsPrevFactor = 4
 )
 
-func gatherCommandInsights(ctx context.Context, days int, now time.Time) (commandInsightsResponse, error) {
+func gatherCommandInsights(ctx context.Context, days, unknownShown int, now time.Time) (commandInsightsResponse, error) {
 	out := commandInsightsResponse{
 		Days:            days,
 		Commands:        []commandUsage{},
@@ -353,12 +358,12 @@ func gatherCommandInsights(ctx context.Context, days int, now time.Time) (comman
 		return out, fmt.Errorf("refusal reasons: %w", err)
 	}
 	if err := db.Raw(unknownCommandsSQL, sql.Named("since", since), sql.Named("before", openBefore),
-		sql.Named("limit", unknownCommandsShown)).Scan(&out.UnknownCommands).Error; err != nil {
+		sql.Named("limit", unknownShown)).Scan(&out.UnknownCommands).Error; err != nil {
 		return out, fmt.Errorf("unknown commands: %w", err)
 	}
 	var prevUnknown []unknownCommand
 	if err := db.Raw(unknownCommandsSQL, sql.Named("since", prevSince), sql.Named("before", prevBefore),
-		sql.Named("limit", unknownCommandsPrev)).Scan(&prevUnknown).Error; err != nil {
+		sql.Named("limit", unknownShown*unknownCommandsPrevFactor)).Scan(&prevUnknown).Error; err != nil {
 		logQueryFailure(ctx, "previous unknown commands query failed", err, "days", days)
 	} else {
 		stampPrevRanks(out.UnknownCommands, prevUnknown, func(c unknownCommand) string { return c.Typed },
@@ -560,8 +565,8 @@ SELECT s.video_id,
        COALESCE(p.plays, 0)                       AS plays,
        COALESCE(p.closed_plays, 0)                AS closed_plays,
        ROUND(p.avg_played_seconds::numeric, 0)::float8 AS avg_played_seconds,
-       ROUND(s.avg_chatters::numeric, 1)::float8  AS avg_chatters,
-       s.max_chatters,
+       ROUND(COALESCE(s.avg_chatters, 0)::numeric, 1)::float8 AS avg_chatters,
+       COALESCE(s.max_chatters, 0)                AS max_chatters,
        s.samples,
        ROUND(s.avg_viewers::numeric, 1)::float8   AS avg_viewers,
        s.max_viewers,
@@ -572,7 +577,7 @@ SELECT s.video_id,
 FROM samples s
 LEFT JOIN plays p ON p.video_id = s.video_id
 LEFT JOIN videos v ON v.id = s.video_id
-ORDER BY s.avg_chatters DESC, s.video_id
+ORDER BY s.avg_chatters DESC NULLS LAST, s.video_id
 LIMIT @limit`
 
 // footageShown is how many clips the board lists; the previous board reads
@@ -590,6 +595,7 @@ const footagePlatformsSQL = `
 SELECT DISTINCT platform
 FROM viewer_samples
 WHERE video_id IS NOT NULL
+  AND count IS NOT NULL
   AND sampled_at >= @since
 ORDER BY platform`
 
@@ -719,7 +725,8 @@ func commandInsightsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	days := insightsWindowDays(r, commandInsightsDefaultDays)
 	now := time.Now()
-	payload, err := gatherCommandInsights(r.Context(), days, now)
+	unknownShown := queryInt(r, "unknown", unknownCommandsShown, 1, unknownCommandsMax)
+	payload, err := gatherCommandInsights(r.Context(), days, unknownShown, now)
 	if err != nil {
 		logQueryFailure(r.Context(), "command insights query failed", err, "days", days)
 		insightsError(w, "couldn't gather command insights")

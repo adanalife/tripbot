@@ -391,8 +391,8 @@ func TestRecordSample_RecordsAudience(t *testing.T) {
 		t.Fatalf("expected 1 viewer_samples row, got %d", len(samples))
 	}
 	got := samples[0]
-	if got.Count != 5 {
-		t.Errorf("count = %d, want the chatter total 5", got.Count)
+	if got.Count == nil || *got.Count != 5 {
+		t.Errorf("count = %v, want the chatter total 5", got.Count)
 	}
 	if got.Viewers == nil || *got.Viewers != 137 {
 		t.Errorf("viewers = %v, want 137", got.Viewers)
@@ -535,5 +535,31 @@ func TestRecordSample_ReadOnlyRecordsNothing(t *testing.T) {
 	}
 	if got := allSamples(t, db); len(got) != 0 {
 		t.Fatalf("a read-only instance must write no samples, got %d", len(got))
+	}
+}
+
+// An instance that tracks no chatters records NULL for them, not 0: a zero
+// would average into the chatter figures as an empty chat.
+func TestRecordAudience_LeavesTheChatterTotalNull(t *testing.T) {
+	db := setup(t)
+
+	RecordAudience(context.Background(), testConf, Audience{Count: 12, Live: true, Reported: true}, 42, intPtr(3))
+
+	samples := allSamples(t, db)
+	if len(samples) != 1 {
+		t.Fatalf("expected 1 viewer_samples row, got %d", len(samples))
+	}
+	got := samples[0]
+	if got.Count != nil {
+		t.Errorf("count = %d, want NULL", *got.Count)
+	}
+	if got.Viewers == nil || *got.Viewers != 12 {
+		t.Errorf("viewers = %v, want 12", got.Viewers)
+	}
+	if got.VideoID == nil || *got.VideoID != 42 {
+		t.Errorf("video_id = %v, want 42", got.VideoID)
+	}
+	if got.ChatMessages == nil || *got.ChatMessages != 3 {
+		t.Errorf("chat_messages = %v, want 3", got.ChatMessages)
 	}
 }

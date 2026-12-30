@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 	"errors"
+	"github.com/adanalife/tripbot/pkg/viewstats"
 	"strings"
 	"sync"
 	"testing"
@@ -711,5 +712,38 @@ func TestCheckpointMiles_BanksEachSessionItsOwnMiles(t *testing.T) {
 		if stored.Miles < want-1 || stored.Miles > want+1 || score < want-1 || score > want+1 {
 			t.Errorf("%s: banked %v miles and %v on the board, want ~%v on both", name, stored.Miles, score, want)
 		}
+	}
+}
+
+// audienceSource is a ChatterSource whose only real answer is the audience.
+type audienceSource struct {
+	noopChatterSource
+	audience viewstats.Audience
+}
+
+func (a audienceSource) Audience() viewstats.Audience { return a.audience }
+
+// The audience tick writes a row only when a count was reported, and never a
+// chatter total: this instance did not count chatters.
+func TestSampleAudience_WritesOnlyAReportedReading(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	rows := func() (n int64, nullCount int64) {
+		t.Helper()
+		if err := db.Raw(`SELECT COUNT(*), COUNT(*) FILTER (WHERE count IS NULL AND viewers = 8)
+			FROM viewer_samples`).Row().Scan(&n, &nullCount); err != nil {
+			t.Fatalf("read viewer_samples: %v", err)
+		}
+		return n, nullCount
+	}
+
+	New(testConf, audienceSource{}).SampleAudience(ctx)
+	if n, _ := rows(); n != 0 {
+		t.Fatalf("an unreported audience wrote %d rows, want 0", n)
+	}
+
+	New(testConf, audienceSource{audience: viewstats.Audience{Count: 8, Live: true, Reported: true}}).SampleAudience(ctx)
+	if n, nullCount := rows(); n != 1 || nullCount != 1 {
+		t.Fatalf("rows = %d (%d with 8 viewers and no chatter total), want 1 and 1", n, nullCount)
 	}
 }

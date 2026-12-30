@@ -351,7 +351,7 @@ func TestGatherCommandInsights_PrevRank(t *testing.T) {
 	}
 	unknown("!y", today)
 
-	got, err := gatherCommandInsights(context.Background(), 7, now)
+	got, err := gatherCommandInsights(context.Background(), 7, unknownCommandsShown, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -832,6 +832,54 @@ func TestFootageInsightsHandler_PlatformsAreObserved(t *testing.T) {
 	seedSampleOn(t, db, "youtube", clip, 4, in)
 	if got := footagePlatforms(t); !slices.Equal(got, []string{"twitch", "youtube"}) {
 		t.Fatalf("platforms = %v, want [twitch youtube]", got)
+	}
+}
+
+// seedAudienceSample inserts the row an instance that tracks no chatters
+// writes: viewers and live, and a NULL chatter total.
+func seedAudienceSample(t *testing.T, db *gorm.DB, platform string, videoID, viewers int, at time.Time) {
+	t.Helper()
+	err := db.Exec(`INSERT INTO viewer_samples (platform, count, video_id, viewers, live, sampled_at)
+		VALUES (?, NULL, ?, ?, true, ?)`, platform, videoID, viewers, at).Error
+	if err != nil {
+		t.Fatalf("seed audience sample: %v", err)
+	}
+}
+
+// Audience-only rows feed the viewer figures and leave the chatter ones alone:
+// they are not an empty chat, so they must not pull a chatter average down,
+// rank above a clip chat reacted to, or be named among the chats sampled.
+func TestFootageInsightsHandler_AudienceOnlyRowsLeaveChatterFiguresAlone(t *testing.T) {
+	db := testdb.New(t)
+	in := time.Now().Add(-1 * time.Hour)
+	both := seedVideo(t, db, "insights_clip_both", "Utah", "", nil)
+	watched := seedVideo(t, db, "insights_clip_watched", "Nevada", "", nil)
+
+	for i, n := range []int{2, 4, 6} {
+		seedSample(t, db, both, n, in.Add(time.Duration(i)*time.Minute))
+		seedAudienceSample(t, db, "youtube", both, 10, in.Add(time.Duration(i)*time.Minute))
+		seedAudienceSample(t, db, "youtube", watched, 30, in.Add(time.Duration(i)*time.Minute))
+	}
+
+	rec := insightsGET(t, "/api/insights/footage", footageInsightsHandler)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got footageInsightsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v\n%s", err, rec.Body.String())
+	}
+	if len(got.Clips) != 2 || got.Clips[0].VideoID != both || got.Clips[1].VideoID != watched {
+		t.Fatalf("clips = %+v, want the clip chat counted first, the audience-only clip last", got.Clips)
+	}
+	if c := got.Clips[0]; c.AvgChatters != 4.0 || c.MaxChatters != 6 {
+		t.Errorf("chatters = avg %v max %d, want 4 and 6 — the NULL rows are not zeros", c.AvgChatters, c.MaxChatters)
+	}
+	if c := got.Clips[1]; c.AvgChatters != 0 || c.AvgViewers == nil || *c.AvgViewers != 30 {
+		t.Errorf("audience-only clip = %s, want 0 chatters and 30 viewers", clipJSON(t, c))
+	}
+	if !slices.Equal(got.Platforms, []string{"twitch"}) {
+		t.Errorf("platforms = %v, want [twitch] — youtube counted no chatters", got.Platforms)
 	}
 }
 
@@ -1452,6 +1500,32 @@ func TestInsightsHandlers_Bucket(t *testing.T) {
 		}
 		if rec := insightsGET(t, path, handler); strings.Contains(rec.Body.String(), `"series"`) {
 			t.Errorf("%s without bucket carries a series: %s", path, rec.Body.String())
+		}
+	}
+}
+
+// ?unknown sets how many unknown tokens come back, most-typed first.
+func TestGatherCommandInsights_UnknownLimit(t *testing.T) {
+	db := testdb.New(t)
+	seedUser(t, db, "cmd_alice", false)
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	for i, tok := range []string{"!x", "!y", "!z"} {
+		for n := range 3 - i {
+			seedEvent(t, db, "cmd_alice", "command_refused", `{"command":"`+tok+`","reason":"unknown"}`,
+				now.Add(-time.Hour+time.Duration(i*10+n)*time.Second))
+		}
+	}
+	for limit, want := range map[int][]string{2: {"!x", "!y"}, 3: {"!x", "!y", "!z"}} {
+		got, err := gatherCommandInsights(context.Background(), 7, limit, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var typed []string
+		for _, c := range got.UnknownCommands {
+			typed = append(typed, c.Typed)
+		}
+		if !slices.Equal(typed, want) {
+			t.Errorf("limit %d: unknown = %v, want %v", limit, typed, want)
 		}
 	}
 }

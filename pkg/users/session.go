@@ -144,6 +144,19 @@ func (s *Sessions) UpdateSession(ctx context.Context) {
 	s.loginAll(ctx, arrived)
 }
 
+// SampleAudience records how many people are watching on an instance that
+// tracks no chatters, so its platform has a viewer series beside Twitch's. A
+// tick with no reading writes nothing: a platform whose gateway reports no
+// viewer count would otherwise fill the table with rows that say nothing.
+func (s *Sessions) SampleAudience(ctx context.Context) {
+	s.source.UpdateAudience()
+	audience := s.source.Audience()
+	if !audience.Reported {
+		return
+	}
+	viewstats.RecordAudience(ctx, s.cfg, audience, s.currentVideoID(), s.chatMessages())
+}
+
 // LoginIfNecessary checks the list of currently-logged in users and will
 // run login() if this user isn't currently logged in
 func (s *Sessions) LoginIfNecessary(ctx context.Context, username string) User {
@@ -430,9 +443,11 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 		}
 	}
 
-	// Bank the miles first, then credit them: a failed write leaves them
-	// in flight for the next tick rather than dropping them on the floor.
-	// The DB work stays outside mu.
+	// Bank the miles in memory first, then write them, so the DB work stays
+	// outside mu. users.miles is written as a total, so a failed save is made
+	// good by the next one. The scoreboard write is an increment and is not
+	// retried: a failed tick costs each viewer that interval's miles on the
+	// monthly board.
 	banked := make(map[int]float32, len(inFlight))
 	updated := make([]User, 0, len(inFlight))
 	s.mu.Lock()
