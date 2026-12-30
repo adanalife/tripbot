@@ -430,9 +430,11 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 		}
 	}
 
-	// Bank the miles first, then credit them: a failed write leaves them
-	// in flight for the next tick rather than dropping them on the floor.
-	// The DB work stays outside mu.
+	// Bank the miles in memory first, then write them, so the DB work stays
+	// outside mu. users.miles is written as a total, so a failed save is made
+	// good by the next one. The scoreboard write is an increment and is not
+	// retried: a failed tick costs each viewer that interval's miles on the
+	// monthly board.
 	banked := make(map[int]float32, len(inFlight))
 	updated := make([]User, 0, len(inFlight))
 	s.mu.Lock()
