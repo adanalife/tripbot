@@ -79,6 +79,16 @@ func (l *List) Redact(s string) string {
 	return out
 }
 
+// Matches reports whether s contains a listed term. Like Redact, it logs only
+// that a match happened.
+func (l *List) Matches(s string) bool {
+	if l == nil || s == "" || !l.re.MatchString(s) {
+		return false
+	}
+	slog.Warn("denylisted term found in chat input")
+	return true
+}
+
 var def atomic.Pointer[List]
 
 // SetDefault installs the process-wide List the output surfaces redact with.
@@ -87,3 +97,6 @@ func SetDefault(l *List) { def.Store(l) }
 
 // Redact applies the process-wide List. With none installed, s comes back as is.
 func Redact(s string) string { return def.Load().Redact(s) }
+
+// Matches applies the process-wide List. With none installed, nothing matches.
+func Matches(s string) bool { return def.Load().Matches(s) }
