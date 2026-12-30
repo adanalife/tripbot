@@ -9,6 +9,13 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.35.0] — 2026-12-30
+
+### Console / API
+
+- `GET /api/insights/commands` takes `?unknown=N` (default 10, up to 200) to read past the ten most-typed unknown commands. ([#1978](https://github.com/adanalife/tripbot/pull/1978))
+- `GET /api/map/playhead` carries `next_state`: the state the footage crosses into next and the seconds of playback until it does. ([#1980](https://github.com/adanalife/tripbot/pull/1980))
+
 ## [v6.34.1] — 2026-12-28
 
 ### Onscreens
