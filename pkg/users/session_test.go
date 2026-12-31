@@ -11,6 +11,7 @@ import (
 
 	"github.com/adanalife/tripbot/pkg/database/testdb"
 	"github.com/adanalife/tripbot/pkg/events"
+	"github.com/adanalife/tripbot/pkg/helpers"
 	"github.com/adanalife/tripbot/pkg/scoreboards"
 	"github.com/google/uuid"
 )
@@ -547,6 +548,47 @@ func TestLogout_StaleSnapshotDoesNotUndoACheckpoint(t *testing.T) {
 	}
 	if banked.Miles < 15 || banked.Miles-final.Miles > 0.1 {
 		t.Errorf("logout undid the checkpoint: banked %v, saved %v", banked.Miles, final.Miles)
+	}
+}
+
+// A logout that claims the session after a checkpoint banked it, but before the
+// checkpoint wrote, saves the larger total; the checkpoint's write must not
+// land on top of it and take the remainder back.
+func TestCheckpointMiles_DoesNotOverwriteALaterLogout(t *testing.T) {
+	testdb.New(t)
+	ctx := context.Background()
+
+	s := New(testConf, noopChatterSource{})
+	s.LoginIfNecessary(ctx, "leaving")
+	s.mu.Lock()
+	s.loggedIn["leaving"].LoggedIn = time.Now().Add(-10 * time.Hour)
+	s.mu.Unlock()
+
+	loggedOut := make(chan struct{})
+	s.afterBank = func() {
+		// ten more hours accrue after the checkpoint priced the session
+		s.mu.Lock()
+		s.loggedIn["leaving"].LoggedIn = time.Now().Add(-20 * time.Hour)
+		s.mu.Unlock()
+		go func() {
+			s.logout(ctx, "leaving")
+			close(loggedOut)
+		}()
+		// room for an unordered logout to finish its write first
+		select {
+		case <-loggedOut:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	s.CheckpointMiles(ctx)
+	<-loggedOut
+
+	final, err := Find(ctx, testConf.Platform, "leaving")
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	if want := helpers.DurationToMiles(20 * time.Hour); final.Miles < want-0.1 {
+		t.Errorf("miles = %v, want %v: the checkpoint overwrote the logout's total", final.Miles, want)
 	}
 }
 

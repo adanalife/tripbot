@@ -41,7 +41,15 @@ type Sessions struct {
 	// events. nil means those events record no airing context. Set once at
 	// wiring time, before the crons start, so it needs no lock.
 	video VideoSource
-	mu    sync.Mutex
+	// saveMu orders the users.miles writes. Logout, the checkpoint and a
+	// correction each change a session under mu and then write the new total
+	// outside it; each holds saveMu across both steps, so the totals reach the
+	// DB in the order they were computed. Taken before mu, never inside it.
+	saveMu sync.Mutex
+	// afterBank runs between a checkpoint's in-memory banking and its DB
+	// write. nil outside tests.
+	afterBank func()
+	mu        sync.Mutex
 	// loggedIn maps username -> User for everyone currently in chat.
 	loggedIn map[string]*User
 	// lifetimeLeaderboard is the cached [username, miles] leaderboard,
@@ -339,11 +347,15 @@ func (s *Sessions) logout(ctx context.Context, username string) {
 // it: miles a checkpoint, gift or correction added before the claim are in
 // the copy, ones after it find no entry, and of two logouts racing for one
 // session (Shutdown against a reconcile tick) only the first closes it.
+// saveMu keeps a checkpoint or correction that banked before the claim from
+// writing its smaller total after this one.
 func (s *Sessions) logoutAll(ctx context.Context, usernames []string) {
 	// a session that crossed 24h between checkpoints still reports it
 	for _, username := range usernames {
 		s.reportLongSession(ctx, username)
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	claimed := make([]User, 0, len(usernames))
 	for _, username := range usernames {
@@ -450,6 +462,8 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 	// monthly board.
 	banked := make(map[int]float32, len(inFlight))
 	updated := make([]User, 0, len(inFlight))
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	for username, miles := range inFlight {
 		live, ok := s.loggedIn[username]
@@ -463,6 +477,9 @@ func (s *Sessions) CheckpointMiles(ctx context.Context) {
 		updated = append(updated, *live)
 	}
 	s.mu.Unlock()
+	if s.afterBank != nil {
+		s.afterBank()
+	}
 
 	saveAll(ctx, updated)
 	// AddToScores logs its own failure.
@@ -536,6 +553,8 @@ func (s *Sessions) GiveEveryoneMiles(gift float32) {
 // for it. events is append-only, so an event without the matching users write
 // is a permanent divergence in the rollups.
 func (s *Sessions) CorrectMiles(ctx context.Context, username string, delta float32) (total, applied float32, err error) {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	live, ok := s.loggedIn[username]
 	var updated User
