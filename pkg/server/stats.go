@@ -48,10 +48,15 @@ type lifetimeUsers struct {
 
 // lifetimeCorpus describes the footage corpus. Hours is null: videos carries
 // no duration column, and the field stays in the shape for the day one exists.
+// Miles is the road the footage covers, the sum of videos.miles_driven over
+// the MilesClips clips that carry one; it is null while no clip does, so an
+// unmeasured corpus never reads as zero miles of road.
 type lifetimeCorpus struct {
-	Clips  int64    `json:"clips"`
-	States int64    `json:"states"`
-	Hours  *float64 `json:"hours"`
+	Clips      int64    `json:"clips"`
+	States     int64    `json:"states"`
+	Hours      *float64 `json:"hours"`
+	Miles      *float64 `json:"miles"`
+	MilesClips int64    `json:"miles_clips"`
 }
 
 // peakChatters is the all-time viewer_samples high-water mark. The earliest
@@ -100,7 +105,9 @@ const botCountSQL = `SELECT COUNT(*) FROM users WHERE is_bot = true`
 
 const corpusSQL = `
 SELECT COUNT(*) AS clips,
-       COUNT(DISTINCT NULLIF(state, '')) AS states
+       COUNT(DISTINCT NULLIF(state, '')) AS states,
+       ROUND(SUM(miles_driven)::numeric, 1)::float8 AS miles,
+       COUNT(miles_driven) AS miles_clips
 FROM videos`
 
 const peakChattersSQL = `
