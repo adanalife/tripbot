@@ -39,7 +39,7 @@ func ignoresRouter(s *Server) *mux.Router {
 	r := mux.NewRouter()
 	r.Handle("/api/chat/ignores", http.HandlerFunc(s.ignoresHandler)).Methods("GET")
 	r.Handle("/api/chat/ignores", http.HandlerFunc(s.ignoreAddHandler)).Methods("POST")
-	r.Handle("/api/chat/ignores/{user_key}", http.HandlerFunc(s.ignoreRemoveHandler)).Methods("DELETE")
+	r.Handle("/api/chat/ignores/{user_key:.+}", http.HandlerFunc(s.ignoreRemoveHandler)).Methods("DELETE")
 	return r
 }
 
@@ -75,6 +75,11 @@ func TestIgnoresHandlers_ListAddRemove(t *testing.T) {
 	if rec := serveIgnores(s, http.MethodDelete, "/api/chat/ignores/name:bob", ""); rec.Code != 200 ||
 		len(f.removes) != 1 || f.removes[0] != "name:bob" {
 		t.Errorf("DELETE = %d, removes=%v", rec.Code, f.removes)
+	}
+	// a display name with a slash in it, escaped the way the console sends it
+	if rec := serveIgnores(s, http.MethodDelete, "/api/chat/ignores/name%3Aa%2Fb", ""); rec.Code != 200 ||
+		len(f.removes) != 2 || f.removes[1] != "name:a/b" {
+		t.Errorf("DELETE of a key with a slash = %d, removes=%v", rec.Code, f.removes)
 	}
 }
 
