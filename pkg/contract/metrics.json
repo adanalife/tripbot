@@ -33,6 +33,7 @@
     "tripbot_chat_commands_total",
     "tripbot_chat_messages_total",
     "tripbot_chat_sends_shed_total",
+    "tripbot_chat_sends_total",
     "tripbot_chat_wait_seconds_bucket",
     "tripbot_chat_wait_seconds_count",
     "tripbot_chat_wait_seconds_sum",

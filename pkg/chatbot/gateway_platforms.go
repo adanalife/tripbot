@@ -10,6 +10,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/gateway"
 	"github.com/adanalife/tripbot/pkg/geo"
+	"github.com/adanalife/tripbot/pkg/instrumentation"
 )
 
 // Every platform reaches chat through its platform-gateway, and they split two
@@ -64,9 +65,11 @@ func (g gatewayChat) send(msg, parentID string) {
 		time.Sleep(min(max(limited.RetryAfter, time.Second), sendWindow))
 		err = g.client.SendChatReply(context.Background(), g.identity, msg, parentID)
 	}
-	switch {
-	case err == nil:
-	case errors.Is(err, gateway.ErrNoBroadcast), errors.Is(err, gateway.ErrUpstreamUnavailable):
+	result := sendResult(err)
+	instrumentation.ChatSends.Inc(g.platform, result)
+	switch result {
+	case "ok":
+	case "skipped", "throttled":
 		// The platform had nowhere to post or declined to answer — a state of
 		// the channel, not a defect here. The rotating chatter and the timed
 		// jobs Say on a schedule regardless of whether anything is live, so on
@@ -77,6 +80,25 @@ func (g gatewayChat) send(msg, parentID string) {
 		slog.Warn(g.platform+" gateway chat send skipped", "err", err, "text", msg)
 	default:
 		slog.Error(g.platform+" gateway chat send failed", "err", err, "text", msg)
+	}
+}
+
+// sendResult names how a send ended, as tripbot_chat_sends_total's result
+// label: ok for a line the gateway took, skipped where the platform had
+// nowhere to post it, throttled for one still rate-limited after its retry,
+// failed for everything else.
+func sendResult(err error) string {
+	var limited *gateway.RateLimitedError
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.As(err, &limited):
+		// Before skipped: a RateLimitedError unwraps to ErrUpstreamUnavailable.
+		return "throttled"
+	case errors.Is(err, gateway.ErrNoBroadcast), errors.Is(err, gateway.ErrUpstreamUnavailable):
+		return "skipped"
+	default:
+		return "failed"
 	}
 }
 
