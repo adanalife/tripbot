@@ -1,6 +1,10 @@
 package chatbot
 
-import "testing"
+import (
+	"context"
+	"slices"
+	"testing"
+)
 
 // The ladder must resolve every value, including one below the lowest rung —
 // a gift is a gift, and a gift that silently did nothing would read as broken
@@ -53,5 +57,27 @@ func TestGiftTiersAreSortedAscending(t *testing.T) {
 			t.Errorf("rung %d (MinValue %d) does not exceed rung %d (MinValue %d)",
 				i, giftTiers[i].MinValue, i-1, giftTiers[i-1].MinValue)
 		}
+	}
+}
+
+// A gift is thanked in chat by name and amount even with effects switched off,
+// and a gift from an ignored viewer is not: the bot never says their name.
+func TestHandleGatewayGift_ThanksTheGifterUnlessIgnored(t *testing.T) {
+	app, chat, _ := subAnnounceApp(t)
+	app.Ignores = ignoreFunc(func(_, username string) bool { return username == "muted" })
+	ctx := context.Background()
+
+	app.HandleGatewayGift(ctx, IncomingGift{User: "viewer", Name: "$5.00 Super Chat", Count: 1, Value: 500})
+	app.HandleGatewayGift(ctx, IncomingGift{User: "combo", Name: "Rocket", Count: 3, Value: 150})
+	app.HandleGatewayGift(ctx, IncomingGift{User: "plain"})
+	app.HandleGatewayGift(ctx, IncomingGift{User: "muted", Name: "Rose", Count: 1})
+
+	want := []string{
+		"Thank you for the $5.00 Super Chat, @viewer!",
+		"Thank you for the 3× Rocket, @combo!",
+		"Thank you for the gift, @plain!",
+	}
+	if !slices.Equal(chat.Says, want) {
+		t.Fatalf("says = %q, want %q", chat.Says, want)
 	}
 }

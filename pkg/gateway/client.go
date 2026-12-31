@@ -368,17 +368,20 @@ const (
 	// KindChat is a viewer comment. The zero value, so a page from a gateway
 	// that predates the field decodes as comments.
 	KindChat InboundKind = ""
-	// KindGift is a viewer gift/donation: Text is empty and Gift is set.
+	// KindGift is a viewer gift/donation: Gift is set, and Text is the comment
+	// the viewer attached, empty except on a YouTube Super Chat.
 	KindGift InboundKind = "gift"
 )
 
 // Gift is a viewer gift in platform-neutral shape.
 //
-// Diamonds is the per-gift value in the platform's creator-side unit (TikTok
-// diamonds, roughly half the coin price the viewer paid) and Count is how many
-// were sent in one action, so the gift's worth is Value(). Name is display
-// text, not an identifier — platforms rename and retire gifts, so route on
-// Value.
+// Diamonds is the per-gift value in the platform's own unit (TikTok diamonds,
+// roughly half the coin price the viewer paid; on YouTube, Jewels for a Jewels
+// gift and hundredths of the purchase currency for a Super Chat or Super
+// Sticker) and Count is how many were sent in one action, so the gift's worth
+// is Value(). The units don't convert, so a value ladder is per platform. Name
+// is display text ("Rose", "$5.00 Super Chat"), not an identifier — platforms
+// rename and retire gifts, so route on Value.
 type Gift struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
