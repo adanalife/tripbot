@@ -3,10 +3,13 @@ package onscreensClient
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	oe "github.com/adanalife/tripbot/pkg/onscreens-events"
+	rot "github.com/adanalife/tripbot/pkg/rotator"
 )
 
 // recordingPublisher captures every publish so tests can assert on the
@@ -163,5 +166,120 @@ func TestNilPublisher_NoPublishNoPanic(t *testing.T) {
 	c := New(nil, "test", "twitch")
 	if err := c.ShowMiddleText(context.Background(), "x"); err != nil {
 		t.Fatalf("ShowMiddleText: %v", err)
+	}
+}
+
+// one returns the single publish rec holds, decoded into ev.
+func one(t *testing.T, rec *recordingPublisher, ev any) string {
+	t.Helper()
+	if len(rec.Publishes) != 1 {
+		t.Fatalf("expected 1 publish, got %d", len(rec.Publishes))
+	}
+	if err := json.Unmarshal(rec.Publishes[0].Payload, ev); err != nil {
+		t.Fatalf("payload not valid JSON: %v", err)
+	}
+	return rec.Publishes[0].Subject
+}
+
+// The rotators resolve their $variables from this payload, so every field the
+// caller supplied has to arrive, under an envelope the client stamps itself.
+func TestUpdateLocation_CarriesTheClipDataUnderAFreshEnvelope(t *testing.T) {
+	rec := &recordingPublisher{}
+	c := New(rec, "stage", "youtube")
+	sent := oe.LocationData{
+		Envelope: oe.Envelope{EmittedAt: "stale"},
+		Location: "Moab", State: "Utah", Date: "May 13, 2018",
+		Weather: "72°F and clear", Sunset: "8:21 PM", Lat: 38.57, Lng: -109.55,
+	}
+	if err := c.UpdateLocation(context.Background(), sent); err != nil {
+		t.Fatalf("UpdateLocation: %v", err)
+	}
+
+	var got oe.LocationData
+	if subject := one(t, rec, &got); subject != "tripbot.stage.onscreens.location.update.youtube" {
+		t.Errorf("subject = %q", subject)
+	}
+	if got.EmittedAt == "" || got.EmittedAt == "stale" {
+		t.Errorf("emitted_at = %q, want a fresh stamp", got.EmittedAt)
+	}
+	got.Envelope, sent.Envelope = oe.Envelope{}, oe.Envelope{}
+	if got != sent {
+		t.Errorf("payload = %+v, want %+v", got, sent)
+	}
+}
+
+// The server holds a value for ttl_seconds, so the duration has to cross the
+// wire in whole seconds.
+func TestSetRotatorVar_SendsNameValueAndTTLInSeconds(t *testing.T) {
+	rec := &recordingPublisher{}
+	c := New(rec, "stage", "twitch")
+	if err := c.SetRotatorVar(context.Background(), "miles_leader", "dana", 15*time.Minute); err != nil {
+		t.Fatalf("SetRotatorVar: %v", err)
+	}
+
+	var got oe.RotatorVar
+	if subject := one(t, rec, &got); subject != "tripbot.stage.onscreens.rotator.var.twitch" {
+		t.Errorf("subject = %q", subject)
+	}
+	if got.Name != "miles_leader" || got.Value != "dana" || got.TTLSeconds != 900 {
+		t.Errorf("payload = %+v, want miles_leader=dana for 900s", got)
+	}
+}
+
+// The console edits every platform's copy through one tripbot instance, so the
+// subject follows the platform argument and not the client's own.
+func TestPublishRotatorConfig_RoutesByTheArgumentNotTheClientPlatform(t *testing.T) {
+	rec := &recordingPublisher{}
+	c := New(rec, "stage", "twitch")
+	cfg := rot.DefaultConfig()
+	cfg.RareMessage = "found it"
+	if err := c.PublishRotatorConfig(context.Background(), "youtube", cfg); err != nil {
+		t.Fatalf("PublishRotatorConfig: %v", err)
+	}
+
+	var got oe.RotatorConfig
+	if subject := one(t, rec, &got); subject != "tripbot.stage.onscreens.rotator.config.youtube" {
+		t.Errorf("subject = %q, want the youtube leaf", subject)
+	}
+	if !reflect.DeepEqual(got.Left, cfg.Left) || !reflect.DeepEqual(got.Right, cfg.Right) || got.RareMessage != "found it" {
+		t.Errorf("payload does not carry the edited copy: %+v", got)
+	}
+}
+
+// The payload fields the overlay draws from: who warped and whether the cover
+// is drawn, whose answer is on the reply card, which flag flies.
+func TestShowCommands_CarryTheirFields(t *testing.T) {
+	ctx := context.Background()
+
+	rec := &recordingPublisher{}
+	_ = New(rec, "stage", "twitch").ShowTimewarp(ctx, "viewer1", true)
+	var warp oe.TimewarpShow
+	one(t, rec, &warp)
+	if warp.Username != "viewer1" || !warp.NoBackground {
+		t.Errorf("timewarp = %+v, want viewer1 with no background", warp)
+	}
+
+	rec = &recordingPublisher{}
+	_ = New(rec, "stage", "twitch").ShowReply(ctx, "viewer1", "72°F")
+	var reply oe.ReplyShow
+	one(t, rec, &reply)
+	if reply.Username != "viewer1" || reply.Msg != "72°F" {
+		t.Errorf("reply = %+v", reply)
+	}
+
+	rec = &recordingPublisher{}
+	_ = New(rec, "stage", "twitch").ShowStateflag(ctx, "Utah")
+	var flag oe.StateflagShow
+	one(t, rec, &flag)
+	if flag.State != "Utah" {
+		t.Errorf("stateflag = %+v", flag)
+	}
+}
+
+// Without JetStream there is no stream to declare, and that is not an error:
+// tripbot boots the same with NATS off.
+func TestEnsureRotatorConfigStream_NoJetStreamIsANoOp(t *testing.T) {
+	if err := EnsureRotatorConfigStream(context.Background(), nil, "stage"); err != nil {
+		t.Errorf("EnsureRotatorConfigStream(nil) = %v, want nil", err)
 	}
 }
