@@ -139,6 +139,9 @@
           "gift_name": {
             "type": "string"
           },
+          "effect": {
+            "type": "string"
+          },
           "is_anonymous": {
             "type": "boolean"
           },

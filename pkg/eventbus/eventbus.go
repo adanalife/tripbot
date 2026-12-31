@@ -673,7 +673,7 @@ func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") +
 //	resub  → username, tier, months (cumulative), streak, message
 //	raid   → username (the raiding channel)
 //	watch_streak → username, streak (consecutive broadcasts watched), message
-//	tip    → username, gift_name, gift_count (times sent), message
+//	tip    → username, gift_name, gift_count (times sent), message, effect
 //
 // Emitted core (not streamed): these are live-only "don't miss it" moments —
 // there's nothing to replay for a viewer who wasn't watching, and the console
@@ -692,7 +692,10 @@ type SubscriberEvent struct {
 	// GiftName is what a paid gift was, as display text: "Rose", "$5.00 Super
 	// Chat" (tip). A "gift" is gifted subscriptions; a "tip" is a TikTok gift
 	// or a YouTube paid message.
-	GiftName    string `json:"gift_name,omitempty"`
+	GiftName string `json:"gift_name,omitempty"`
+	// Effect is what a paid gift set off on stream ("timewarp"); empty when it
+	// moved nothing — effects switched off, or one was still playing (tip).
+	Effect      string `json:"effect,omitempty"`
 	IsAnonymous bool   `json:"is_anonymous,omitempty"` // anonymous gifter (gift)
 	Message     string `json:"message,omitempty"`      // the text the viewer shared with it (resub, watch_streak, tip)
 	// Followers is how many accounts follow the actor's own channel (follow).

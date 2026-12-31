@@ -366,6 +366,7 @@ Instructions a subscriber acts on, published as `tripbot.{env}.{domain}.{verb}.{
 | `streak` | integer | no |
 | `gift_count` | integer | no |
 | `gift_name` | string | no |
+| `effect` | string | no |
 | `is_anonymous` | boolean | no |
 | `message` | string | no |
 | `followers` | integer | no |

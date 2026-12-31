@@ -117,7 +117,8 @@ func giftThanks(gift IncomingGift) string {
 // Every gift also reaches the console's chat panel as a "tip" event, with the
 // comment that came with it. That is the comment's only route: a paid message
 // can arrive long after it was written, so it never enters the command path.
-// An ignored viewer's gift is listed without their words.
+// An ignored viewer's gift is listed without their words. The event names the
+// effect the gift set off, so "did it fire?" has an answer outside the pod log.
 func (a *App) HandleGatewayGift(ctx context.Context, gift IncomingGift) {
 	slog.InfoContext(ctx, "received gift", "username", gift.User, "gift", gift.Name,
 		"count", gift.Count, "value", gift.Value, "platform", a.platform())
@@ -133,7 +134,7 @@ func (a *App) HandleGatewayGift(ctx context.Context, gift IncomingGift) {
 		a.Chat.Say(giftThanks(gift))
 		tip.Message = gift.Text
 	}
-	eventbus.EmitSubscriberEvent(ctx, a.Cfg.Environment, tip)
+	defer func() { eventbus.EmitSubscriberEvent(ctx, a.Cfg.Environment, tip) }()
 
 	if !a.Flags.Bool(ctx, giftFlagKey, feature.EvalContext{
 		Username: gift.User,
@@ -165,4 +166,5 @@ func (a *App) HandleGatewayGift(ctx context.Context, gift IncomingGift) {
 	}
 
 	lastGiftEffectTime = time.Now()
+	tip.Effect = string(effect)
 }
