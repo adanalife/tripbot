@@ -113,6 +113,10 @@ class EnvConfig:
     # Service name of the Postgres primary inside the data namespace: the legacy
     # StatefulSet's "postgres", or CNPG's read-write Service "pg-rw".
     postgres_service: str = "postgres"
+    # Platforms whose program can come from a playout compositor instead of
+    # OBS. Mirrors `compositor_platforms` in playout's cdk8s, which deploys
+    # them; here it only adds the compositor to the addresses tripbot dials.
+    compositor_platforms: tuple[str, ...] = ()
     external_dns_role_arn: str = (
         ""  # cert-manager DNS-01 Route53 role (per AWS account)
     )
@@ -305,6 +309,7 @@ ENVS: dict[str, EnvConfig] = {
         # the gateway is the unconditional single Helix caller, with no
         # in-process fallback.
         twitch_api_url=gateway_url("twitch", "prod-1"),
+        compositor_platforms=("youtube",),
         # The live stream always wins: prod app pods outrank default-priority
         # co-tenants (stage, dashcam-cv) under node pressure. The playback
         # decode/encode CPU requests live in the playout and obs repos.
@@ -330,6 +335,7 @@ ENVS: dict[str, EnvConfig] = {
         prefer_rpi5=True,
         # Requires the obs-music-local claim, filled by `task k8s:stage:music-localize`.
         music_share=True,
+        compositor_platforms=("twitch",),
         otel=True,
         postgres_size="10Gi",
         postgres_storage_class="local-path",

@@ -179,10 +179,14 @@ def config_data(env: EnvConfig, platform: str) -> dict[str, str]:
     # OBS WebSocket control addr — distinct from OBS_SERVER_HOST's Flask health
     # server. Read directly by tripbot's pkg/obs (watchdog + stream start/stop);
     # must be per-platform so the YouTube stack dials obs-youtube, not
-    # obs-twitch.
-    data["OBS_WEBSOCKET_ADDR"] = (
-        f"{app_name('obs', platform)}:{_PORTS.port('obs_websocket')}"
-    )
+    # obs-twitch. A platform with a compositor lists it second: the compositor
+    # answers the same protocol on the same port, only one of the two runs at
+    # a time, and the client takes the first address that answers.
+    obs_addrs = [f"{app_name('obs', platform)}:{_PORTS.port('obs_websocket')}"]
+    if platform in env.compositor_platforms:
+        # playout's cdk8s names the Service; the contract carries no entry.
+        obs_addrs.append(f"compositor-{platform}:{_PORTS.port('obs_websocket')}")
+    data["OBS_WEBSOCKET_ADDR"] = ",".join(obs_addrs)
     # tripbot's Run() branches on STREAM_PLATFORM (chat transport, command
     # allowlist, Twitch-only boot steps). twitch is the binary's default, so —
     # same idiom as the OBS chart — only non-twitch instances carry the key,
