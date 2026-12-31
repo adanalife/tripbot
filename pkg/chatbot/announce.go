@@ -254,3 +254,35 @@ func (a *App) RecordRaid(from string, viewers int) {
 		slog.ErrorContext(ctx, "error creating raid event", "err", err, "from", from)
 	}
 }
+
+// IncomingSubscription is one viewer's paid subscription from a gateway-wired
+// platform (a YouTube channel membership). Months is their total months
+// subscribed and is 0 for a first subscription; Gift is true when someone else
+// paid for it; Message is the note a returning member attached.
+type IncomingSubscription struct {
+	User    string
+	UserID  string
+	Level   string
+	Months  int
+	Gift    bool
+	Message string
+}
+
+// HandleGatewaySubscription announces a subscription the gateway reported the
+// way the same event is announced from Twitch: a returning member (Months set)
+// as a resub, anyone else as a new subscriber, quietly when it was gifted,
+// since the gifter's purchase is thanked as a gift. The level rides as the
+// tier. A viewer on the ignore list is skipped, so the bot never says their
+// name.
+func (a *App) HandleGatewaySubscription(ctx context.Context, sub IncomingSubscription) {
+	slog.InfoContext(ctx, "received subscription", "username", sub.User, "level", sub.Level,
+		"months", sub.Months, "gift", sub.Gift, "platform", a.platform())
+	if a.Ignores != nil && a.Ignores.Ignored(sub.UserID, sub.User) {
+		return
+	}
+	if sub.Months > 0 {
+		a.AnnounceResub(sub.User, sub.Months, 0, sub.Level, sub.Message)
+		return
+	}
+	a.AnnounceSubscriber(sub.User, sub.Gift, sub.Level)
+}

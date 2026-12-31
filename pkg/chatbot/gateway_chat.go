@@ -27,6 +27,7 @@ type gatewayChatPoller struct {
 	client     inboundChatClient
 	handle     func(ctx context.Context, msg IncomingMessage)
 	handleGift func(ctx context.Context, gift IncomingGift)
+	handleSub  func(ctx context.Context, sub IncomingSubscription)
 	pollFloor  time.Duration // floor under the gateway-suggested interval
 	errWait    time.Duration // backoff after a transport/gateway error
 	platform   string        // stamped on the liveness gauge so instances don't collide
@@ -105,6 +106,7 @@ func (a *App) NewGatewayChatPoller(apiURL string) *gatewayChatPoller {
 		client:     gateway.New(apiURL),
 		handle:     a.HandleMessage,
 		handleGift: a.HandleGatewayGift,
+		handleSub:  a.HandleGatewaySubscription,
 		pollFloor:  2 * time.Second,
 		errWait:    time.Minute,
 		platform:   a.Platform,
@@ -197,6 +199,19 @@ func (p *gatewayChatPoller) route(ctx context.Context, m gateway.InboundChatMess
 			Name:   m.Gift.Name,
 			Count:  m.Gift.Count,
 			Value:  m.Gift.Value(),
+		})
+	case gateway.KindSubscribe:
+		if m.Subscription == nil {
+			slog.WarnContext(ctx, "gateway subscription carries no payload", "author", m.Author)
+			return
+		}
+		p.handleSub(ctx, IncomingSubscription{
+			User:    m.Author,
+			UserID:  m.AuthorID,
+			Level:   m.Subscription.Level,
+			Months:  m.Subscription.Months,
+			Gift:    m.Subscription.Gift,
+			Message: m.Text,
 		})
 	default:
 		slog.WarnContext(ctx, "unhandled gateway inbound kind; ignoring",
