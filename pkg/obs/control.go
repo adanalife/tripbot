@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/adanalife/tripbot/pkg/contract"
 	goobs "github.com/andreykaipov/goobs"
@@ -27,23 +28,49 @@ var defaultOBSWebsocketAddr = fmt.Sprintf("%s:%d", contract.ServiceOBSTwitch, co
 // unreachable or the password is rejected; caller logs at the appropriate
 // level for its context.
 //
+// OBS_WEBSOCKET_ADDR may list several addresses separated by commas. They are
+// tried in order and the first that answers wins, so a platform whose program
+// comes from either OBS or a compositor (only one of the two runs at a time)
+// lists both and the client follows whichever is up. The error returned when
+// none answers joins every attempt's error.
+//
 // Exported so the audio-fallback watchdog's long-lived volume-meter
 // connection can add goobs.WithEventSubscriptions without duplicating the
 // addr/password resolution.
 func Dial(_ context.Context, opts ...goobs.Option) (*goobs.Client, error) {
+	client, _, err := dial(opts...)
+	return client, err
+}
+
+// dial is Dial that also reports which address answered.
+func dial(opts ...goobs.Option) (*goobs.Client, string, error) {
 	passwd := os.Getenv("OBS_WEBSOCKET_PASSWD")
 	if passwd == "" {
 		passwd = "adanalife"
 	}
-	return goobs.New(websocketAddr(), append([]goobs.Option{goobs.WithPassword(passwd)}, opts...)...)
+	var errs []error
+	for _, addr := range websocketAddrs() {
+		client, err := goobs.New(addr, append([]goobs.Option{goobs.WithPassword(passwd)}, opts...)...)
+		if err == nil {
+			return client, addr, nil
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", addr, err))
+	}
+	return nil, "", errors.Join(errs...)
 }
 
-// websocketAddr is the OBS WebSocket address Dial connects to.
-func websocketAddr() string {
-	if addr := os.Getenv("OBS_WEBSOCKET_ADDR"); addr != "" {
-		return addr
+// websocketAddrs is the ordered list of OBS WebSocket addresses Dial tries.
+func websocketAddrs() []string {
+	var addrs []string
+	for _, addr := range strings.Split(os.Getenv("OBS_WEBSOCKET_ADDR"), ",") {
+		if addr = strings.TrimSpace(addr); addr != "" {
+			addrs = append(addrs, addr)
+		}
 	}
-	return defaultOBSWebsocketAddr
+	if len(addrs) == 0 {
+		return []string{defaultOBSWebsocketAddr}
+	}
+	return addrs
 }
 
 // StartStreamOn tells OBS to begin streaming over an existing connection.

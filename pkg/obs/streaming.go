@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -156,7 +157,7 @@ func streamStateFromEvent(ev any) (active, isStreamState bool) {
 // failed, which decides how loudly another failure is logged. It reports
 // whether the connection was established.
 func poll(ctx context.Context, env, platform string, obsStats instrumentation.OBSStats, interval time.Duration, failures int) bool {
-	client, err := Dial(ctx, goobs.WithEventSubscriptions(subscriptions.Outputs))
+	client, addr, err := dial(goobs.WithEventSubscriptions(subscriptions.Outputs))
 	if err != nil {
 		// A platform whose OBS deployment is scaled to zero fails here every
 		// retry, forever. obs_streaming_active is the alertable signal — keep
@@ -166,7 +167,7 @@ func poll(ctx context.Context, env, platform string, obsStats instrumentation.OB
 		if failures > 0 {
 			level = slog.LevelDebug
 		}
-		slog.Log(ctx, level, "obs websocket connect failed", "addr", websocketAddr(), "err", err)
+		slog.Log(ctx, level, "obs websocket connect failed", "addr", strings.Join(websocketAddrs(), ","), "err", err)
 		obsStats.SetStreaming(false)
 		lastStreamState.forget()
 		eventbus.EmitOBSStream(ctx, env, platform, "", false)
@@ -180,7 +181,7 @@ func poll(ctx context.Context, env, platform string, obsStats instrumentation.OB
 		disconnect(ctx, client)
 	}()
 
-	slog.InfoContext(ctx, "obs websocket connected", "addr", websocketAddr())
+	slog.InfoContext(ctx, "obs websocket connected", "addr", addr)
 
 	// The tick stays load-bearing alongside the event stream: a state change
 	// that lands while the connection is down is never replayed, and
