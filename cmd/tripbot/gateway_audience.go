@@ -58,12 +58,13 @@ func (s gatewayChatterSource) UpdateChatters() {
 // sample row, so a stale count would be recorded as a fresh observation of a
 // minute it never saw. An unreported audience writes NULL, which is true.
 func (s gatewayChatterSource) UpdateAudience() {
-	if s.t.gateway == nil {
+	gw := s.t.audienceGateway()
+	if gw == nil {
 		s.t.setAudience(viewstats.Audience{})
 		return
 	}
 	ctx := context.Background()
-	a, err := s.t.gateway.Viewers(ctx)
+	a, err := gw.Viewers(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "gateway viewers refresh failed; recording no audience", "err", err)
 		s.t.setAudience(viewstats.Audience{})
@@ -140,6 +141,21 @@ func (t *Tripbot) diffFollowers(ctx context.Context, l followers.Lister) {
 		}
 		slog.ErrorContext(ctx, "follower diff failed", "err", err)
 	}
+}
+
+// audienceGateway is the client the viewer count is read through: the gateway
+// of this instance's own platform, which off Twitch is not t.gateway (that one
+// is the Helix caller, wired by TWITCH_API_URL alone). Nil when the platform's
+// gateway URL is unset.
+func (t *Tripbot) audienceGateway() *gateway.Client {
+	t.audienceGatewayOnce.Do(func() {
+		if t.audienceGW = t.gateway; t.audienceGW == nil {
+			if url := t.gatewayPlatform().apiURL; url != "" {
+				t.audienceGW = gateway.New(url)
+			}
+		}
+	})
+	return t.audienceGW
 }
 
 // setAudience / audience hold the last concurrent-viewer reading. They live on

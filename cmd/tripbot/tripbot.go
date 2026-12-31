@@ -164,6 +164,10 @@ type Tripbot struct {
 	// session cron refreshes and reads back within the same tick.
 	audienceMu   sync.Mutex
 	lastAudience viewstats.Audience
+	// audienceGW is the client audienceGateway resolves once: t.gateway on
+	// Twitch, this platform's own gateway elsewhere.
+	audienceGatewayOnce sync.Once
+	audienceGW          *gateway.Client
 
 	// discordSession is set by startDiscord when the Discord bot is enabled
 	// for this env; shutdown calls Stop on it to deregister the per-guild
