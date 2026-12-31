@@ -388,3 +388,80 @@ func mapRecentHandler(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "couldn't write recent trails", "err", err)
 	}
 }
+
+// mapMomentsDefaultHours and mapMomentsMaxHours bound how far back
+// /admin/map/moments looks; mapMomentsLimit caps the pins a busy window can
+// put on the map, newest kept.
+const (
+	mapMomentsDefaultHours = 24
+	mapMomentsMaxHours     = 7 * 24
+	mapMomentsLimit        = 200
+)
+
+// mapMoment is one viewer action placed where it belongs on the map: a
+// timewarp at the clip it landed on, a guess at the clip being guessed.
+type mapMoment struct {
+	// Kind is "timewarp" or "guess".
+	Kind     string    `json:"kind"`
+	Username string    `json:"username"`
+	Platform string    `json:"platform"`
+	At       time.Time `json:"at"`
+	Lat      float64   `json:"lat"`
+	Lng      float64   `json:"lng"`
+	// State is the state the clip is in: where a warp landed, or a guess's answer.
+	State string `json:"state"`
+	// Guessed and Correct are set on guesses only.
+	Guessed string `json:"guessed,omitempty"`
+	Correct bool   `json:"correct"`
+}
+
+// A timewarp row's video_id is the clip the warp left; meta.to is where it
+// landed, which is where the pin goes. A correct guess warps as its reward, and
+// that warp is left out: the guess already marks the moment. Flagged clips and
+// the 0/0 no-GPS sentinel are skipped for the same reasons recentTrailsSQL
+// skips them.
+const mapMomentsSQL = `
+SELECT CASE e.event WHEN 'timewarp' THEN 'timewarp' ELSE 'guess' END AS kind,
+       e.username, e.platform, e.date_created AS at,
+       v.lat, v.lng, COALESCE(v.state, '') AS state,
+       COALESCE(e.meta->>'guessed', '') AS guessed,
+       COALESCE((e.meta->>'correct')::boolean, false) AS correct
+FROM events e
+JOIN videos v ON v.id = CASE e.event
+                          WHEN 'timewarp' THEN (e.meta->>'to')::int
+                          ELSE e.video_id
+                        END
+WHERE e.event IN ('timewarp', 'guess_submitted')
+  AND e.date_created > now() - make_interval(hours => @hours)
+  AND NOT (e.event = 'timewarp' AND e.meta->>'source' = 'guess')
+  AND NOT v.flagged
+  AND (v.lat <> 0 OR v.lng <> 0)
+ORDER BY e.date_created DESC
+LIMIT @limit`
+
+// mapMoments reads the last hours of timewarps and guesses, newest first.
+func mapMoments(ctx context.Context, hours int) ([]mapMoment, error) {
+	moments := []mapMoment{}
+	err := database.GormDB().WithContext(ctx).
+		Raw(mapMomentsSQL, sql.Named("hours", hours), sql.Named("limit", mapMomentsLimit)).
+		Scan(&moments).Error
+	return moments, err
+}
+
+// mapMomentsHandler serves GET /admin/map/moments?hours=: the recent timewarps
+// and guesses as a JSON list, each with the coordinates of the clip it belongs
+// at, for the console's map pins.
+func mapMomentsHandler(w http.ResponseWriter, r *http.Request) {
+	hours := queryInt(r, "hours", mapMomentsDefaultHours, 1, mapMomentsMaxHours)
+	moments, err := mapMoments(r.Context(), hours)
+	if err != nil {
+		logQueryFailure(r.Context(), "map moments query failed", err, "hours", hours)
+		http.Error(w, `{"error":"couldn't read map moments"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(moments); err != nil {
+		slog.ErrorContext(r.Context(), "couldn't write map moments", "err", err)
+	}
+}

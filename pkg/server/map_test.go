@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -443,6 +444,88 @@ func TestMapRecentHandlerServesEmptyObjectWithNoPlays(t *testing.T) {
 	}
 	if got := strings.TrimSpace(rec.Body.String()); got != "{}" {
 		t.Errorf("body = %q, want %q", got, "{}")
+	}
+}
+
+// seedMapVideo inserts a clip with a place on the map and returns its id.
+func seedMapVideo(t *testing.T, db *gorm.DB, slug, state string, lat, lng float64, flagged bool) int {
+	t.Helper()
+	id := seedVideo(t, db, slug, state, "", nil)
+	if err := db.Exec(`UPDATE videos SET lat = ?, lng = ?, flagged = ? WHERE id = ?`, lat, lng, flagged, id).Error; err != nil {
+		t.Fatalf("place video %s: %v", slug, err)
+	}
+	return id
+}
+
+// seedMoment inserts a timewarp or guess_submitted row airing over videoID.
+func seedMoment(t *testing.T, db *gorm.DB, username, event string, videoID int, meta string, at time.Time) {
+	t.Helper()
+	err := db.Exec(`INSERT INTO events (platform, username, event, video_id, meta, date_created)
+	                VALUES ('twitch', ?, ?, ?, ?, ?)`, username, event, videoID, meta, at).Error
+	if err != nil {
+		t.Fatalf("insert %s for %s: %v", event, username, err)
+	}
+}
+
+func TestMapMoments(t *testing.T) {
+	db := testdb.New(t)
+	now := time.Now()
+	kansas := seedMapVideo(t, db, "2018_0514_224501_001", "Kansas", 38.5, -98.2, false)
+	texas := seedMapVideo(t, db, "2018_0515_224501_002", "Texas", 31.1, -97.3, false)
+	hidden := seedMapVideo(t, db, "2018_0516_224501_003", "Ohio", 40.1, -82.9, true)
+	noGPS := seedMapVideo(t, db, "2018_0517_224501_004", "Utah", 0, 0, false)
+	to := func(id int) string { return fmt.Sprintf(`{"source":"command","to":%d}`, id) }
+
+	// A warp is pinned where it landed, not at the clip it left.
+	seedMoment(t, db, "alice", "timewarp", texas, to(kansas), now.Add(-3*time.Hour))
+	// A guess is pinned at the clip being guessed.
+	seedMoment(t, db, "bob", "guess_submitted", texas, `{"guessed":"Ohio","actual":"Texas","correct":false}`, now.Add(-2*time.Hour))
+	// A correct guess and the warp it earned are one moment: the guess.
+	seedMoment(t, db, "carol", "guess_submitted", texas, `{"guessed":"Texas","actual":"Texas","correct":true}`, now.Add(-time.Hour))
+	seedMoment(t, db, "carol", "timewarp", texas, fmt.Sprintf(`{"source":"guess","to":%d}`, kansas), now.Add(-time.Hour))
+	// None of these has a place on the map: a hidden clip, the no-GPS
+	// sentinel, a warp that recorded no landing, and one outside the window.
+	seedMoment(t, db, "dave", "timewarp", texas, to(hidden), now.Add(-time.Hour))
+	seedMoment(t, db, "dave", "timewarp", texas, to(noGPS), now.Add(-time.Hour))
+	seedMoment(t, db, "dave", "timewarp", texas, `{"source":"command"}`, now.Add(-time.Hour))
+	seedMoment(t, db, "erin", "timewarp", texas, to(kansas), now.Add(-30*time.Hour))
+
+	got, err := mapMoments(t.Context(), 24)
+	if err != nil {
+		t.Fatalf("mapMoments: %v", err)
+	}
+	for i := range got {
+		got[i].At = time.Time{}
+	}
+	want := []mapMoment{
+		{Kind: "guess", Username: "carol", Platform: "twitch", Lat: 31.1, Lng: -97.3, State: "Texas", Guessed: "Texas", Correct: true},
+		{Kind: "guess", Username: "bob", Platform: "twitch", Lat: 31.1, Lng: -97.3, State: "Texas", Guessed: "Ohio"},
+		{Kind: "timewarp", Username: "alice", Platform: "twitch", Lat: 38.5, Lng: -98.2, State: "Kansas"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("mapMoments(24) =\n %+v, want\n %+v", got, want)
+	}
+
+	wider, err := mapMoments(t.Context(), 48)
+	if err != nil {
+		t.Fatalf("mapMoments: %v", err)
+	}
+	if len(wider) != 4 || wider[3].Username != "erin" {
+		t.Errorf("mapMoments(48) = %+v, want the three above then erin's warp", wider)
+	}
+}
+
+// The console iterates the list without a null check.
+func TestMapMomentsHandlerServesEmptyListWithNoEvents(t *testing.T) {
+	testdb.New(t)
+
+	rec := insightsGET(t, "/admin/map/moments", mapMomentsHandler)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
+		t.Errorf("body = %q, want %q", got, "[]")
 	}
 }
 
