@@ -140,6 +140,9 @@ func (s *Server) Start(ctx context.Context) error {
 	// the recent breadcrumbs of each platform, so a fresh console seeds its map
 	// trail from the database rather than from what the video stream can replay.
 	r.Handle("/admin/map/recent", httpmw.Tagged("/admin/map/recent", mapRecentHandler)).Methods("GET")
+	// recent timewarps and guesses with the coordinates they belong at, for the
+	// console's map pins.
+	r.Handle("/admin/map/moments", httpmw.Tagged("/admin/map/moments", mapMomentsHandler)).Methods("GET")
 	// this instance's playhead and the clip's track, so the console's pin
 	// follows the road for the whole clip.
 	r.Handle("/api/map/playhead", httpmw.Tagged("/api/map/playhead", s.mapPlayheadHandler)).Methods("GET")
