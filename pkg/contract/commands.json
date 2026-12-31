@@ -107,6 +107,9 @@
           },
           "no_background": {
             "type": "boolean"
+          },
+          "direction": {
+            "type": "string"
           }
         },
         "required": [

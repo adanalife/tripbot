@@ -17,7 +17,9 @@ import (
 
 	"github.com/adanalife/tripbot/pkg/feature"
 	"github.com/adanalife/tripbot/pkg/helpers"
+	oe "github.com/adanalife/tripbot/pkg/onscreens-events"
 	"github.com/adanalife/tripbot/pkg/users"
+	"github.com/adanalife/tripbot/pkg/video"
 )
 
 // timewarpCreditFlagKey gates the on-overlay username credit (the chatter who
@@ -134,6 +136,7 @@ func (a *App) timewarp(ctx context.Context, username, source string) {
 	}
 	// update the currently-playing video
 	to := a.Video.GetCurrentlyPlaying(ctx)
+	a.markTimewarp(ctx, from, to)
 	// update our record of last time it ran
 	setLastTimewarpTime(time.Now())
 
@@ -144,6 +147,20 @@ func (a *App) timewarp(ctx context.Context, username, source string) {
 		TsSec:     &fromSecs,
 		ToVideoID: to.ID,
 	})
+}
+
+// markTimewarp puts the warp's direction on the overlay already covering the
+// jump: forward when the landing clip was filmed after the departing one, back
+// when before. It says nothing when either date is unknown or they match.
+func (a *App) markTimewarp(ctx context.Context, from, to video.Video) {
+	if from.DateFilmed.IsZero() || to.DateFilmed.IsZero() || from.DateFilmed.Equal(to.DateFilmed) {
+		return
+	}
+	direction := oe.WarpBack
+	if to.DateFilmed.After(from.DateFilmed) {
+		direction = oe.WarpForward
+	}
+	a.Onscreens.MarkTimewarp(ctx, direction)
 }
 
 // recordTimewarp writes a timewarp event. Best-effort: the warp already

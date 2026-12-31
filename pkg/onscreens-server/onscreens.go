@@ -46,6 +46,9 @@ type onscreenView struct {
 	// NoBackground is set only on the timewarp overlay, whose browser source
 	// reads it to drop the opaque cover. Omitted everywhere else.
 	NoBackground bool `json:"no_background,omitempty"`
+	// Direction is the timewarp overlay's direction mark, empty until the bot
+	// reports where the warp landed.
+	Direction string `json:"direction,omitempty"`
 }
 
 // newOnscreen returns a freshly-initialized *Onscreen with an expiry pinned to

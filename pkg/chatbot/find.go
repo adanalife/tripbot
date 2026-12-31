@@ -391,6 +391,7 @@ func (a *App) findHit(ctx context.Context, query string) (SearchHit, error) {
 // the overlay's credit line; empty shows none.
 func (a *App) jumpToHit(ctx context.Context, username string, hit SearchHit) error {
 	a.showTimewarpOverlay(ctx, username)
+	from := a.Video.Current()
 
 	// Land ahead of the matched frame so the moment doesn't slip past on stream.
 	if err := a.Playout.PlayFileAtTimestamp(ctx, hit.Slug+".MP4", hit.TsSec-findJumpLeadInSec); err != nil {
@@ -398,7 +399,7 @@ func (a *App) jumpToHit(ctx context.Context, username string, hit SearchHit) err
 		return err
 	}
 
-	a.Video.GetCurrentlyPlaying(ctx)
+	a.markTimewarp(ctx, from, a.Video.GetCurrentlyPlaying(ctx))
 	setLastTimewarpTime(time.Now())
 	return nil
 }

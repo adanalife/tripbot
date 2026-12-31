@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,33 @@ func settleWarpClock(t *testing.T) {
 	prevWarp := lastTimewarpTime()
 	setLastTimewarpTime(time.Now().Add(-time.Hour))
 	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+}
+
+// The warp's mark follows the filming dates: forward to a later clip, back to
+// an earlier one, and nothing when a date is missing or they match.
+func TestMarkTimewarp(t *testing.T) {
+	early := video.Video{DateFilmed: time.Date(2018, 5, 1, 12, 0, 0, 0, time.UTC)}
+	late := video.Video{DateFilmed: time.Date(2018, 9, 1, 12, 0, 0, 0, time.UTC)}
+	for _, tc := range []struct {
+		name     string
+		from, to video.Video
+		want     []string
+	}{
+		{"later clip", early, late, []string{`MarkTimewarp("forward")`}},
+		{"earlier clip", late, early, []string{`MarkTimewarp("back")`}},
+		{"same date", early, early, nil},
+		{"unknown date", video.Video{}, late, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newTestApp(video.Video{})
+			rec := &recordingOnscreens{}
+			app.Onscreens = rec
+			app.markTimewarp(context.Background(), tc.from, tc.to)
+			if !slices.Equal(rec.Calls, tc.want) {
+				t.Errorf("calls = %v, want %v", rec.Calls, tc.want)
+			}
+		})
+	}
 }
 
 // --- timewarpCmd ---

@@ -84,6 +84,16 @@ func (c *Client) ShowTimewarp(ctx context.Context, username string, noBackground
 	return nil
 }
 
+// MarkTimewarp tells the warp on screen which way it went (oe.WarpForward or
+// oe.WarpBack), once the landing clip is known.
+func (c *Client) MarkTimewarp(ctx context.Context, direction string) error {
+	c.publish(ctx, oe.TimewarpShowSubject(c.env, c.platform), oe.TimewarpShow{
+		Envelope:  oe.NewEnvelope(),
+		Direction: direction,
+	})
+	return nil
+}
+
 // ShowReply puts a command's answer to username on the reply overlay.
 func (c *Client) ShowReply(ctx context.Context, username, msg string) error {
 	c.publish(ctx, oe.ReplyShowSubject(c.env, c.platform), oe.ReplyShow{
