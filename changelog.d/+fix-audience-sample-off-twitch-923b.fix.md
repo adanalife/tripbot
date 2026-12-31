@@ -1,1 +1,0 @@
-A non-Twitch instance reads its viewer count from its own platform's gateway, so YouTube (and Facebook, TikTok) get the viewer series the console's activity meter and viewer count are drawn from. It was read through the Twitch-only client, which those instances do not have, so no sample was ever written.

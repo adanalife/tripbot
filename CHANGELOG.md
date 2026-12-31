@@ -9,6 +9,12 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.38.1] — 2026-12-31
+
+### Fixes
+
+- A non-Twitch instance reads its viewer count from its own platform's gateway, so YouTube (and Facebook, TikTok) get the viewer series the console's activity meter and viewer count are drawn from. It was read through the Twitch-only client, which those instances do not have, so no sample was ever written. ([#2001](https://github.com/adanalife/tripbot/pull/2001))
+
 ## [v6.38.0] — 2026-12-31
 
 ### Chatbot
