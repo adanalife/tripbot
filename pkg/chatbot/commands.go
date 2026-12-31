@@ -293,6 +293,16 @@ func (a *App) milesCmd(ctx context.Context, user *users.User, params []string) {
 		}
 	}
 
+	// A place on the month's board is the reaction worth adding: it says how
+	// the number compares, which the number alone doesn't.
+	board := a.Scoreboards.TopMiles(ctx, leaderboardSize)
+	for i, rank := range scoreboards.Ranks(board) {
+		if len(board[i]) > 0 && strings.EqualFold(board[i][0], username) {
+			msg += fmt.Sprintf(" That's #%d on this month's leaderboard!", rank)
+			break
+		}
+	}
+
 	a.Reply(ctx, msg)
 }
 
