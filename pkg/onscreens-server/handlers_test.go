@@ -188,6 +188,19 @@ func TestHUDCarriesEveryOverlay(t *testing.T) {
 	if warp < 0 {
 		t.Fatal("hud render has no timewarp layer")
 	}
+	firstOverlay := strings.Index(body, `<div id="osc-`)
+	for _, name := range []string{"corner-left", "corner-right"} {
+		at := strings.Index(body, `<img id="`+name+`"`)
+		if at < 0 || at > firstOverlay {
+			t.Errorf("%s: at %d, want it on the page before the first overlay (%d), which must paint over it", name, at, firstOverlay)
+		}
+		req := mux.SetURLVars(httptest.NewRequest(http.MethodGet, "/onscreens/asset/"+name, nil), map[string]string{"name": name})
+		rec := httptest.NewRecorder()
+		s.onscreensAssetHandler(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Body.Len() == 0 {
+			t.Errorf("%s: status %d, type %q, %d bytes; want a png", name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+		}
+	}
 	for slug := range onscreenRegistry {
 		if slug == SlugTimewarp {
 			continue
