@@ -62,6 +62,18 @@ func main() {
 	}
 	log.Printf("wrote %s", cmdOut)
 
+	// SUBJECTS.md is the same two registries as a page for people: every
+	// subject with its transport, stream and payload fields.
+	docData, err := contract.MarshalSubjectsDoc()
+	if err != nil {
+		log.Fatalf("marshal subjects doc: %v", err)
+	}
+	docOut := filepath.Join(filepath.Dir(self), "..", "..", "SUBJECTS.md")
+	if err := os.WriteFile(docOut, docData, 0o644); err != nil {
+		log.Fatalf("write %s: %v", docOut, err)
+	}
+	log.Printf("wrote %s", docOut)
+
 	// The chat command registry (every !command tripbot answers, with its
 	// access gate and resolved platforms) is emitted alongside — a sibling
 	// chat-commands.json the console syncs to render the live command list.
