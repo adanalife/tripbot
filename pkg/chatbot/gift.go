@@ -2,6 +2,7 @@ package chatbot
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -85,15 +86,35 @@ func effectFor(value int) giftEffect {
 	return effect
 }
 
-// HandleGatewayGift turns one viewer gift into its on-stream effect.
+// giftThanks is the chat line that thanks a viewer for a gift: "Thank you for
+// the $5.00 Super Chat, @viewer!". A gift sent several times over leads with
+// the count, and one the platform didn't name is just "the gift".
+func giftThanks(gift IncomingGift) string {
+	what := gift.Name
+	if what == "" {
+		what = "gift"
+	}
+	if gift.Count > 1 {
+		what = fmt.Sprintf("%d× %s", gift.Count, what)
+	}
+	return fmt.Sprintf("Thank you for the %s, @%s!", what, gift.User)
+}
+
+// HandleGatewayGift thanks the viewer for a gift and turns it into its
+// on-stream effect.
 //
-// This is the interaction that works on a read-only platform: TikTok's webcast
-// is observe-only, so a gift can't be thanked in chat, but the effect itself is
-// the acknowledgement — the gifter's name rides the warp overlay where the
-// whole audience sees it.
+// The thank-you goes out whether or not effects are switched on. On a platform
+// the bot can't post to it reaches only the console: TikTok's webcast is
+// observe-only, so there the effect itself is the acknowledgement — the
+// gifter's name rides the warp overlay where the whole audience sees it. A
+// viewer on the ignore list is not thanked, so the bot never says their name.
 func (a *App) HandleGatewayGift(ctx context.Context, gift IncomingGift) {
 	slog.InfoContext(ctx, "received gift", "username", gift.User, "gift", gift.Name,
 		"count", gift.Count, "value", gift.Value, "platform", a.platform())
+
+	if a.Ignores == nil || !a.Ignores.Ignored(gift.UserID, gift.User) {
+		a.Chat.Say(giftThanks(gift))
+	}
 
 	if !a.Flags.Bool(ctx, giftFlagKey, feature.EvalContext{
 		Username: gift.User,
