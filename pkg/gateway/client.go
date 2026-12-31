@@ -371,7 +371,22 @@ const (
 	// KindGift is a viewer gift/donation: Gift is set, and Text is the comment
 	// the viewer attached, empty except on a YouTube Super Chat.
 	KindGift InboundKind = "gift"
+	// KindSubscribe is a viewer's paid subscription to the channel (a YouTube
+	// membership): Subscription is set, and Text is the note the viewer
+	// attached, usually empty.
+	KindSubscribe InboundKind = "subscribe"
 )
+
+// Subscription is a viewer's own paid subscription in platform-neutral shape.
+// Level is the channel's name for the tier, at times empty. Months is the
+// viewer's total months subscribed, set only when they are returning, so 0 is
+// a first subscription. Gift is true when someone else paid for it; that
+// purchase arrives separately as a KindGift carrying the count.
+type Subscription struct {
+	Level  string `json:"level,omitempty"`
+	Months int    `json:"months,omitempty"`
+	Gift   bool   `json:"gift,omitempty"`
+}
 
 // Gift is a viewer gift in platform-neutral shape.
 //
@@ -394,8 +409,8 @@ func (g Gift) Value() int { return g.Diamonds * g.Count }
 
 // InboundChatMessage is one inbound live event — viewer activity only (the
 // gateway filters the channel's own echoed sends). Kind says whether it's a
-// comment or a gift; a consumer must switch on it rather than assume, because
-// a gift's Text is empty and would parse as a blank command.
+// comment, a gift or a subscription; a consumer must switch on it rather than
+// assume, because a gift's Text is empty and would parse as a blank command.
 //
 // Author is the human-facing name (a mutable display name on some platforms);
 // AuthorID is the platform-native stable user ID — the key viewer persistence
@@ -412,17 +427,19 @@ func (g Gift) Value() int { return g.Diamonds * g.Count }
 // booleans exist to be acted on. Both are empty on every platform but Twitch,
 // and empty means "this platform reports none", not "this viewer has none".
 type InboundChatMessage struct {
-	Author      string         `json:"author"`
-	AuthorID    string         `json:"author_id"`
-	Text        string         `json:"text"`
-	Kind        InboundKind    `json:"kind,omitempty"`
-	Gift        *Gift          `json:"gift,omitempty"`
-	MessageID   string         `json:"message_id,omitempty"`
-	Moderator   bool           `json:"moderator,omitempty"`
-	Subscriber  bool           `json:"subscriber,omitempty"`
-	Broadcaster bool           `json:"broadcaster,omitempty"`
-	Badges      map[string]int `json:"badges,omitempty"`
-	Emotes      []Emote        `json:"emotes,omitempty"`
+	Author   string      `json:"author"`
+	AuthorID string      `json:"author_id"`
+	Text     string      `json:"text"`
+	Kind     InboundKind `json:"kind,omitempty"`
+	Gift     *Gift       `json:"gift,omitempty"`
+	// Subscription is set on a KindSubscribe event and nil otherwise.
+	Subscription *Subscription  `json:"subscription,omitempty"`
+	MessageID    string         `json:"message_id,omitempty"`
+	Moderator    bool           `json:"moderator,omitempty"`
+	Subscriber   bool           `json:"subscriber,omitempty"`
+	Broadcaster  bool           `json:"broadcaster,omitempty"`
+	Badges       map[string]int `json:"badges,omitempty"`
+	Emotes       []Emote        `json:"emotes,omitempty"`
 	// Reply names the earlier message this one answers, on a platform whose
 	// chat threads (Twitch); nil otherwise.
 	Reply *InboundReply `json:"reply,omitempty"`

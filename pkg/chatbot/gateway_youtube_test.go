@@ -97,7 +97,10 @@ func TestGatewayChatPollerRoutesByKind(t *testing.T) {
 			{Author: "B", AuthorID: "2", Kind: gateway.KindGift, Text: "love the drive",
 				Gift: &gateway.Gift{ID: "5655", Name: "Rose", Count: 3, Diamonds: 1}},
 			{Author: "C", AuthorID: "3", Kind: gateway.KindGift}, // malformed: no payload
-			{Author: "D", AuthorID: "4", Kind: "like"},           // unknown kind
+			{Author: "E", AuthorID: "5", Text: "seven months", Kind: gateway.KindSubscribe,
+				Subscription: &gateway.Subscription{Level: "Passenger", Months: 7}},
+			{Author: "F", AuthorID: "6", Kind: gateway.KindSubscribe}, // malformed: no payload
+			{Author: "D", AuthorID: "4", Kind: "like"},                // unknown kind
 		},
 		Cursor: "c1", Live: true, PollAfterMS: 1,
 	}
@@ -114,15 +117,21 @@ func TestGatewayChatPollerRoutesByKind(t *testing.T) {
 
 	var msgs []IncomingMessage
 	var gifts []IncomingGift
+	var subs []IncomingSubscription
 	p := &gatewayChatPoller{
 		client:     fake,
 		handle:     func(_ context.Context, m IncomingMessage) { msgs = append(msgs, m) },
 		handleGift: func(_ context.Context, g IncomingGift) { gifts = append(gifts, g) },
+		handleSub:  func(_ context.Context, s IncomingSubscription) { subs = append(subs, s) },
 		pollFloor:  time.Millisecond,
 		errWait:    time.Millisecond,
 	}
 	p.Run(ctx)
 
+	wantSub := IncomingSubscription{User: "E", UserID: "5", Level: "Passenger", Months: 7, Message: "seven months"}
+	if len(subs) != 1 || subs[0] != wantSub {
+		t.Errorf("subscriptions handled = %+v, want only %+v", subs, wantSub)
+	}
 	if len(msgs) != 1 {
 		t.Fatalf("chat handled = %+v, want only A/!timewarp", msgs)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -622,5 +623,38 @@ func TestAnnounce_EventWriteFailureStillAnnounces(t *testing.T) {
 				t.Errorf("says = %d, want %d despite the failed event write: %v", len(chat.Says), tc.wantSays, chat.Says)
 			}
 		})
+	}
+}
+
+// A gateway subscription is announced the way Twitch's is: a first one as a
+// new subscriber, a returning member as a resub with their months and note, a
+// gifted one quietly, and an ignored viewer's not at all.
+func TestHandleGatewaySubscription_AnnouncesByShape(t *testing.T) {
+	app, chat, rec := subAnnounceApp(t)
+	app.Ignores = ignoreFunc(func(_, username string) bool { return username == "muted" })
+	events := captureSubscriberEvents(t)
+	ctx := context.Background()
+
+	app.HandleGatewaySubscription(ctx, IncomingSubscription{User: "joiner", Level: "Passenger"})
+	app.HandleGatewaySubscription(ctx, IncomingSubscription{User: "regular", Level: "Passenger", Months: 7, Message: "seven months of road"})
+	app.HandleGatewaySubscription(ctx, IncomingSubscription{User: "lucky", Level: "Passenger", Gift: true})
+	app.HandleGatewaySubscription(ctx, IncomingSubscription{User: "muted", Level: "Passenger"})
+
+	if len(chat.Says) != 3 || !strings.Contains(chat.Says[0], "@joiner") ||
+		!strings.Contains(chat.Says[1], "bonus mile") || !strings.Contains(chat.Says[2], "7-month resub, @regular") {
+		t.Errorf("says = %q, want joiner's thank-you + bonus mile, then regular's 7-month resub", chat.Says)
+	}
+	if !slices.Equal(rec.Subs, []string{"joiner", "lucky"}) {
+		t.Errorf("subscribe events = %v, want an interval opened for joiner and lucky only", rec.Subs)
+	}
+	got := events()
+	if len(got) != 2 {
+		t.Fatalf("subscriber events = %+v, want joiner's sub and regular's resub", got)
+	}
+	if got[0].Kind != "sub" || got[0].Username != "joiner" || got[0].Tier != "Passenger" {
+		t.Errorf("event 0 = %+v, want kind=sub username=joiner tier=Passenger", got[0])
+	}
+	if got[1].Kind != "resub" || got[1].Username != "regular" || got[1].Months != 7 || got[1].Message != "seven months of road" {
+		t.Errorf("event 1 = %+v, want kind=resub username=regular months=7 with the note", got[1])
 	}
 }
