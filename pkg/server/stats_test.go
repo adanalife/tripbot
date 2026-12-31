@@ -89,7 +89,7 @@ func TestLifetimeStatsHandler_ErrorIsNotCached(t *testing.T) {
 }
 
 // The empty-data contract for the stats page: arrays are [], the nullable
-// scalars (since, hours, peak_chatters) are null, counters are zero.
+// scalars (since, hours, miles, peak_chatters) are null, counters are zero.
 func TestLifetimeStatsHandler_EmptyDataShape(t *testing.T) {
 	testdb.New(t)
 	resetLifetimeCache()
@@ -101,7 +101,7 @@ func TestLifetimeStatsHandler_EmptyDataShape(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{`"since":null`, `"events_total":0`, `"event_kinds":[]`,
 		`"known":0`, `"bots":0`, `"sessions":0`, `"events_miles":0`, `"extra_miles":0`,
-		`"clips":0`, `"states":0`, `"hours":null`, `"peak_chatters":null`} {
+		`"clips":0`, `"states":0`, `"hours":null`, `"miles":null`, `"miles_clips":0`, `"peak_chatters":null`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %s: %s", want, body)
 		}
@@ -198,6 +198,11 @@ func TestLifetimeStatsHandler_Aggregates(t *testing.T) {
 	seedVideo(t, db, "stats_clip_a", "Utah", "Moab", &inside)
 	seedVideo(t, db, "stats_clip_b", "Utah", "", nil)
 	seedVideo(t, db, "stats_clip_c", "", "", nil)
+	// Two of the four clips carry a road distance; the others are unmeasured,
+	// not zero-mile.
+	if err := db.Exec(`UPDATE videos SET miles_driven = 1.26 WHERE slug IN ('stats_clip_a', 'stats_clip_b')`).Error; err != nil {
+		t.Fatalf("set miles_driven: %v", err)
+	}
 
 	peakAt := base.Add(30 * time.Minute)
 	vid := seedVideo(t, db, "stats_clip_peak", "", "", nil)
@@ -240,6 +245,9 @@ func TestLifetimeStatsHandler_Aggregates(t *testing.T) {
 
 	if got.Corpus.Clips != 4 || got.Corpus.States != 1 || got.Corpus.Hours != nil {
 		t.Errorf("corpus = %+v, want 4 clips, 1 state, null hours", got.Corpus)
+	}
+	if got.Corpus.Miles == nil || *got.Corpus.Miles != 2.5 || got.Corpus.MilesClips != 2 {
+		t.Errorf("corpus miles = %v over %d clips, want 2.5 over 2", got.Corpus.Miles, got.Corpus.MilesClips)
 	}
 
 	if got.PeakChatters == nil || got.PeakChatters.Count != 9 || !got.PeakChatters.At.Equal(peakAt) {
