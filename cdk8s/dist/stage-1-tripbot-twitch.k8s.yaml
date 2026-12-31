@@ -15,7 +15,7 @@ data:
   GOOGLE_APPS_PROJECT_ID: tripbot-stage
   NATS_URL: nats://nats.stage-1-platform.svc.cluster.local:4222
   OBS_SERVER_HOST: obs-twitch:8080
-  OBS_WEBSOCKET_ADDR: obs-twitch:4455
+  OBS_WEBSOCKET_ADDR: obs-twitch:4455,compositor-twitch:4455
   ONSCREENS_SERVER_HOST: onscreens-twitch:8080
   OTEL_EXPORTER_OTLP_ENDPOINT: http://k8s-monitoring-alloy-receiver.monitoring.svc:4318
   OTEL_RESOURCE_ATTRIBUTES: deployment.environment=stage-1,service.namespace=tripbot,service.platform=twitch
@@ -46,7 +46,7 @@ spec:
   template:
     metadata:
       annotations:
-        adanalife.dev/config-hash: 5a700baa79
+        adanalife.dev/config-hash: b096024939
       labels:
         app: tripbot-twitch
     spec:

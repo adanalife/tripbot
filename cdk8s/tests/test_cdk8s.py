@@ -97,7 +97,20 @@ def test_obs_websocket_addr_is_platform_scoped(env, comp, platform):
     baked-in obs-twitch default."""
     cms = _by_kind(_objects(f"{env}-{comp}-{platform}"), "ConfigMap")
     data = next(cm["data"] for cm in cms if "OBS_WEBSOCKET_ADDR" in cm.get("data", {}))
-    assert data["OBS_WEBSOCKET_ADDR"] == f"obs-{platform}:4455"
+    assert data["OBS_WEBSOCKET_ADDR"].split(",")[0] == f"obs-{platform}:4455"
+
+
+def test_compositor_platforms_list_the_compositor_after_obs():
+    """A platform that has a compositor lists it after OBS, so the client only
+    reaches for it when OBS does not answer. Read from stage-1: prod's dist is
+    frozen at its release pin."""
+    assert ENVS["stage-1"].compositor_platforms == ("twitch",)
+    cms = _by_kind(_objects("stage-1-tripbot-twitch"), "ConfigMap")
+    data = next(cm["data"] for cm in cms if "OBS_WEBSOCKET_ADDR" in cm.get("data", {}))
+    assert data["OBS_WEBSOCKET_ADDR"] == "obs-twitch:4455,compositor-twitch:4455"
+    cms = _by_kind(_objects("stage-1-tripbot-youtube"), "ConfigMap")
+    data = next(cm["data"] for cm in cms if "OBS_WEBSOCKET_ADDR" in cm.get("data", {}))
+    assert data["OBS_WEBSOCKET_ADDR"] == "obs-youtube:4455"
 
 
 @pytest.mark.parametrize("env,platform", ENV_PLATFORM_PAIRS, ids=lambda v: str(v))
