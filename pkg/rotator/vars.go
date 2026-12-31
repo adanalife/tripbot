@@ -59,6 +59,11 @@ var variables = []Variable{
 		Description: "the viewer leading this month's miles board (Twitch only)",
 		Example:     "a_twenty_five_char_viewer",
 	},
+	{
+		Name:        "new_here",
+		Description: "a one-line explainer for first-time viewers, set only while the new-here switch is on",
+		Example:     "👋 New here? A 2018 road trip, replaying 24/7",
+	},
 }
 
 // Variables returns the substitutable set, for handing to the console alongside

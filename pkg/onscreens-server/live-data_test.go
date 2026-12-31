@@ -161,3 +161,33 @@ func TestRotatorVarsMergeNamedValuesUntilTheyExpire(t *testing.T) {
 		t.Errorf("after an empty value = %v, want the leader withdrawn", got)
 	}
 }
+
+// The left corner shows the newcomer explainer only while tripbot publishes
+// $new_here, with or without a bot; the right corner never carries it.
+func TestLeftRotatorExplainsWhileNewHereIsPublished(t *testing.T) {
+	const line = "👋 New here?"
+	now := time.Now()
+	t.Cleanup(func() { liveVars.set("new_here", "", 0, now) })
+
+	for _, platform := range []string{platformTwitch, platformYouTube} {
+		cfg := rotatorConf(platform, platform == platformTwitch)
+		if poolHasText(currentPool(rightRotator(cfg)), newHereLine.Text) {
+			t.Errorf("%s: right pool carries the newcomer line", cfg.Platform)
+		}
+		left := leftRotator(cfg)
+		liveVars.set("new_here", "", 0, now)
+		for range 500 {
+			if got := left.content(); got == "" || strings.Contains(got, "new_here") {
+				t.Fatalf("%s: unpublished, left corner showed %q", cfg.Platform, got)
+			}
+		}
+		liveVars.set("new_here", line, time.Minute, now)
+		saw := false
+		for i := 0; i < 4000 && !saw; i++ {
+			saw = left.content() == line
+		}
+		if !saw {
+			t.Errorf("%s: published, left corner never showed the line", cfg.Platform)
+		}
+	}
+}

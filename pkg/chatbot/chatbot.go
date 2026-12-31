@@ -253,6 +253,9 @@ const (
 	// is blanked, the miles and guess leaderboards stay in chat only, and the
 	// leaderboard rotation pauses.
 	noNamesFlagKey = "emergency.no_names_on_screen"
+	// newHereFlagKey is the one switch here that is not a brake: it explains
+	// the stream to a crowd of first-time viewers, on the overlay and in chat.
+	newHereFlagKey = "emergency.new_here"
 )
 
 // emergency reads one of the emergency switches.

@@ -72,6 +72,46 @@ func (r realOnscreens) SetRotatorVar(ctx context.Context, name, value string, tt
 // quarter hour.
 const milesLeaderTTL = 15 * time.Minute
 
+const discordInviteURL = "https://discord.gg/hKvNgZrk52"
+
+// The newcomer copy. The overlay line has to fit the left corner on one line
+// (rot.BudgetFor), so it carries no links; chat carries those.
+const (
+	newHereOverlay = "👋 New here? A 2018 road trip, replaying 24/7"
+	newHereChat    = "👋 New here? This is dashcam footage from a year on the road around the US in 2018, replaying 24/7. Come say hi on Discord: " + discordInviteURL
+	// newHereGuessHint follows newHereChat where !guess is a command.
+	newHereGuessHint = " — and type !guess with a state to play along."
+)
+
+// newHereTTL outlives three of PublishNewHere's one-minute ticks: a missed
+// publish doesn't blink the line, and a dead bot stops explaining within
+// minutes.
+const newHereTTL = 3 * time.Minute
+
+// PublishNewHere is the periodic job behind the overlay's $new_here line. The
+// line shows while the new-here switch is on; off publishes an empty value,
+// which withdraws it at once.
+func (a *App) PublishNewHere(ctx context.Context) {
+	line := ""
+	if a.emergency(ctx, newHereFlagKey) {
+		line = newHereOverlay
+	}
+	a.Onscreens.SetRotatorVar(ctx, "new_here", line, newHereTTL)
+}
+
+// SayNewHere is the periodic chat half of the new-here switch: the explainer
+// with its links, as a background line a busy send queue may drop.
+func (a *App) SayNewHere(ctx context.Context) {
+	if !a.emergency(ctx, newHereFlagKey) {
+		return
+	}
+	msg := newHereChat
+	if a.Platform == platformTwitch {
+		msg += newHereGuessHint
+	}
+	a.sayBackground(msg)
+}
+
 // PublishMilesLeader is the periodic job behind the rotators' $miles_leader: it
 // publishes whoever tops this month's miles board. An empty board, or the
 // no-names switch, publishes an empty value instead — which withdraws the name

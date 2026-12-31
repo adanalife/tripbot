@@ -113,7 +113,7 @@ func (a *App) buildRegistry() []Command {
 			Trigger: "!discord",
 			Help:    "The Discord invite link",
 			Handler: func(ctx context.Context, _ *users.User, _ []string) {
-				a.Reply(ctx, "Join us on Discord: https://discord.gg/hKvNgZrk52")
+				a.Reply(ctx, "Join us on Discord: "+discordInviteURL)
 			},
 		},
 		{
