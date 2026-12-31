@@ -166,7 +166,8 @@ func (s *Server) Start(ctx context.Context) error {
 	// for the console's ignore action.
 	r.Handle("/api/chat/ignores", httpmw.Tagged("/api/chat/ignores", s.ignoresHandler)).Methods("GET")
 	r.Handle("/api/chat/ignores", httpmw.Tagged("/api/chat/ignores", s.ignoreAddHandler)).Methods("POST")
-	r.Handle("/api/chat/ignores/{user_key}", httpmw.Tagged("/api/chat/ignores/{user_key}", s.ignoreRemoveHandler)).Methods("DELETE")
+	// .+ because a name-keyed ignore can hold a slash (a YouTube display name).
+	r.Handle("/api/chat/ignores/{user_key:.+}", httpmw.Tagged("/api/chat/ignores/{user_key}", s.ignoreRemoveHandler)).Methods("DELETE")
 	// the chat log, paged newest-first, for the console's /history page.
 	r.Handle("/api/chat/history", httpmw.Tagged("/api/chat/history", chatHistoryHandler)).Methods("GET")
 	// stored events rows of the asked-for kinds, paged newest-first, for the
