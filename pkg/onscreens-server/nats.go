@@ -45,7 +45,15 @@ func (s *Server) StartNATSSubscribers(ctx context.Context) {
 		{oe.TimewarpHideSubject(env, platform), s.handleTimewarpHide},
 		{oe.GPSShowSubject(env, platform), s.handleGPSShow},
 		{oe.GPSHideSubject(env, platform), s.handleGPSHide},
+		{oe.ReplyShowSubject(env, platform), s.handleReplyShow},
+		{oe.MinimapShowSubject(env, platform), s.handleMinimapShow},
+		{oe.MinimapHideSubject(env, platform), s.handleMinimapHide},
+		{oe.GaugeShowSubject(env, platform), s.handleGaugeShow},
+		{oe.GaugeHideSubject(env, platform), s.handleGaugeHide},
+		{oe.WeatherShowSubject(env, platform), s.handleWeatherShow},
+		{oe.StateflagShowSubject(env, platform), s.handleStateflagShow},
 		{oe.LocationUpdateSubject(env, platform), s.handleLocationUpdate},
+		{oe.RotatorVarSubject(env, platform), s.handleRotatorVar},
 		{oe.RotatorConfigSubject(env, platform), s.handleRotatorConfig},
 	}
 	for _, sb := range subs {
@@ -70,10 +78,14 @@ func (s *Server) handleMiddleShow(m *nats.Msg) {
 		slog.Warn("nats: middle.show missing msg", "subject", m.Subject)
 		return
 	}
+	// The show and its timer change together, under the lock an expiring
+	// timer takes, so an earlier message's timer can't hide this one.
+	s.middleExpiryMu.Lock()
+	defer s.middleExpiryMu.Unlock()
 	s.MiddleText.Show(ev.Msg)
 	// Persist the new state so the overlay survives a server restart.
 	publishMiddleState(context.Background(), s.cfg.Environment, s.cfg.Platform, ev.Msg, true)
-	s.scheduleMiddleHide(time.Duration(ev.HideAfterSeconds) * time.Second)
+	s.armMiddleHide(time.Duration(ev.HideAfterSeconds) * time.Second)
 }
 
 // scheduleMiddleHide arms the auto-hide a middle.show asked for, replacing any
@@ -87,6 +99,12 @@ func (s *Server) handleMiddleShow(m *nats.Msg) {
 func (s *Server) scheduleMiddleHide(after time.Duration) {
 	s.middleExpiryMu.Lock()
 	defer s.middleExpiryMu.Unlock()
+	s.armMiddleHide(after)
+}
+
+// armMiddleHide is scheduleMiddleHide for a caller already holding
+// middleExpiryMu.
+func (s *Server) armMiddleHide(after time.Duration) {
 	if s.middleExpiry != nil {
 		s.middleExpiry.Stop()
 		s.middleExpiry = nil
@@ -94,14 +112,39 @@ func (s *Server) scheduleMiddleHide(after time.Duration) {
 	if after <= 0 {
 		return
 	}
-	s.middleExpiry = time.AfterFunc(after, func() { s.handleMiddleHide(nil) })
+	// The callback reads t only under the lock held here, so it sees t assigned.
+	var t *time.Timer
+	t = time.AfterFunc(after, func() {
+		s.middleExpiryMu.Lock()
+		defer s.middleExpiryMu.Unlock()
+		s.expireMiddle(t)
+	})
+	s.middleExpiry = t
+}
+
+// expireMiddle hides the middle text for timer t, unless a later show or hide
+// already replaced t. Stop can't recall a timer that has already fired, so the
+// callback checks for itself. The caller holds middleExpiryMu.
+func (s *Server) expireMiddle(t *time.Timer) {
+	if s.middleExpiry != t {
+		return
+	}
+	s.hideMiddle()
 }
 
 // handleMiddleHide hides the middle text. Hide retains the overlay's Content,
 // so the persisted state keeps the text (showing=false) — a restart restores
 // it hidden, matching the live state rather than blanking it.
 func (s *Server) handleMiddleHide(_ *nats.Msg) {
-	s.scheduleMiddleHide(0)
+	s.middleExpiryMu.Lock()
+	defer s.middleExpiryMu.Unlock()
+	s.hideMiddle()
+}
+
+// hideMiddle cancels any pending auto-hide, hides the middle text and persists
+// it hidden. The caller holds middleExpiryMu.
+func (s *Server) hideMiddle() {
+	s.armMiddleHide(0)
 	s.MiddleText.Hide()
 	publishMiddleState(context.Background(), s.cfg.Environment, s.cfg.Platform, s.MiddleText.Content(), false)
 }
@@ -124,11 +167,14 @@ func (s *Server) handleLeaderboardHide(_ *nats.Msg) { s.Leaderboard.Hide() }
 func (s *Server) handleTimewarpHide(_ *nats.Msg)    { s.Timewarp.Hide() }
 func (s *Server) handleGPSShow(_ *nats.Msg)         { s.GPS.Show("") }
 func (s *Server) handleGPSHide(_ *nats.Msg)         { s.GPS.Hide() }
+func (s *Server) handleMinimapShow(_ *nats.Msg)     { s.setMinimap(true, time.Now()) }
+func (s *Server) handleMinimapHide(_ *nats.Msg)     { s.setMinimap(false, time.Now()) }
+func (s *Server) handleWeatherShow(_ *nats.Msg)     { s.showWeatherUntil(time.Now().Add(weatherShowFor)) }
 
 // handleLocationUpdate caches the currently-playing clip's data as the values the
-// rotators' $variables resolve to. Lenient: a malformed body is dropped; empty
-// fields are allowed, and a line referencing an empty one is simply passed over
-// until its data arrives.
+// rotators' $variables resolve to, and plots its coordinate on the minimap.
+// Lenient: a malformed body is dropped; empty fields are allowed, and a line
+// referencing an empty one is simply passed over until its data arrives.
 func (s *Server) handleLocationUpdate(m *nats.Msg) {
 	var ev oe.LocationData
 	if err := json.Unmarshal(m.Data, &ev); err != nil {
@@ -142,6 +188,18 @@ func (s *Server) handleLocationUpdate(m *nats.Msg) {
 		"weather":  ev.Weather,
 		"sunset":   ev.Sunset,
 	}, time.Now())
+	s.plotMinimap(ev.Lat, ev.Lng, ev.State, time.Now())
+}
+
+// handleRotatorVar caches one named $variable value for as long as its producer
+// said it holds. Lenient: a malformed body or a nameless value is dropped.
+func (s *Server) handleRotatorVar(m *nats.Msg) {
+	var ev oe.RotatorVar
+	if err := json.Unmarshal(m.Data, &ev); err != nil || ev.Name == "" {
+		slog.Error("nats: decode rotator.var", "err", err, "subject", m.Subject)
+		return
+	}
+	liveVars.set(ev.Name, ev.Value, time.Duration(ev.TTLSeconds)*time.Second, time.Now())
 }
 
 // handleTimewarpShow triggers the full-screen warp. The overlay's Content
@@ -153,7 +211,6 @@ func (s *Server) handleTimewarpShow(m *nats.Msg) {
 	var ev oe.TimewarpShow
 	if err := json.Unmarshal(m.Data, &ev); err != nil {
 		slog.Error("nats: decode timewarp.show", "err", err, "subject", m.Subject)
-		return
 	}
 	s.timewarpNoBackground.Store(ev.NoBackground)
 	s.Timewarp.ShowFor(ev.Username, timewarpDuration)

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +28,7 @@ import (
 )
 
 // defaultTimeout bounds every gateway call. The gateway is an in-cluster
-// neighbour, but it proxies the platform call synchronously and some platform
+// neighbor, but it proxies the platform call synchronously and some platform
 // writes are genuinely slow — facebook comment creation regularly takes
 // 3.5–5s+, which a 5s bound turned into spurious context-canceled 502s for
 // sends Graph had already accepted (a double-post hazard should sends ever
@@ -61,6 +62,19 @@ var (
 	ErrNoBroadcast         = errors.New("no active broadcast")
 	ErrUpstreamUnavailable = errors.New("upstream platform unavailable")
 )
+
+// RateLimitedError is the 429 form of ErrUpstreamUnavailable from a chat send:
+// the platform's budget is spent and refills after RetryAfter, the gateway's
+// Retry-After (zero when it named none).
+type RateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("gateway send-chat: rate limited, retry after %s", e.RetryAfter)
+}
+
+func (e *RateLimitedError) Unwrap() error { return ErrUpstreamUnavailable }
 
 // statusErr classifies a non-2xx gateway response for op, wrapping the sentinel
 // for the states callers are expected to tolerate.
@@ -99,7 +113,7 @@ func New(baseURL string) *Client {
 	}
 }
 
-// BaseURL returns the normalised gateway base URL (trailing slash trimmed).
+// BaseURL returns the normalized gateway base URL (trailing slash trimmed).
 func (c *Client) BaseURL() string { return c.baseURL }
 
 // FollowedAt asks when login followed the channel (GET /v1/followed-at/{login}).
@@ -201,6 +215,10 @@ func (c *Client) sendChat(ctx context.Context, identity, text, parentID string) 
 	}
 	instrumentation.GatewayConnection.Set(true)
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return &RateLimitedError{RetryAfter: time.Duration(max(secs, 0)) * time.Second}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return statusErr("send-chat", resp.StatusCode)
 	}
@@ -301,6 +319,46 @@ func (c *Client) Followers(ctx context.Context) (int, error) {
 	return body.Total, nil
 }
 
+// Follower is one account following the channel. ID is the platform's stable
+// user id; Login is the Twitch login, or the channel title on YouTube.
+type Follower struct {
+	ID         string    `json:"id"`
+	Login      string    `json:"login"`
+	FollowedAt time.Time `json:"followed_at"`
+}
+
+// ListFollowers names every follower of the channel (GET /v1/followers/list).
+// The gateway mounts the route only for a platform that publishes the list, so
+// elsewhere this is an unexpected-status 404.
+func (c *Client) ListFollowers(ctx context.Context) ([]Follower, error) {
+	var body struct {
+		Followers []Follower `json:"followers"`
+	}
+	if err := c.getJSON(ctx, "/v1/followers/list", &body); err != nil {
+		return nil, err
+	}
+	return body.Followers, nil
+}
+
+// UserProfile is what the platform says in public about one user: the size of
+// their own audience, the account's age, its creator tier ("affiliate" /
+// "partner", empty for an ordinary account), and its avatar.
+type UserProfile struct {
+	Followers       int       `json:"followers"`
+	CreatedAt       time.Time `json:"created_at"`
+	BroadcasterType string    `json:"broadcaster_type"`
+	ProfileImageURL string    `json:"profile_image_url"`
+}
+
+// UserProfile reads login's public profile (GET /v1/users/{login}/profile). A
+// gateway whose platform has no such read answers 404, which comes back as an
+// error like any other non-200.
+func (c *Client) UserProfile(ctx context.Context, login string) (UserProfile, error) {
+	var p UserProfile
+	err := c.getJSON(ctx, "/v1/users/"+url.PathEscape(login)+"/profile", &p)
+	return p, err
+}
+
 // InboundKind says what a viewer did. It mirrors the gateway's provider.InboundKind
 // — duplicated by hand across the two repos, same convention as the eventbus
 // envelopes; keep in sync.
@@ -369,9 +427,12 @@ type InboundChatMessage struct {
 	// for a chatter's first message in the channel,
 	// "channel_points_highlighted" — and empty for an ordinary line.
 	MessageType string `json:"message_type,omitempty"`
-	// Color is the sender's chosen name colour as "#RRGGBB"; empty when they
+	// Color is the sender's chosen name color as "#RRGGBB"; empty when they
 	// never picked one, and on every platform but Twitch.
 	Color string `json:"color,omitempty"`
+	// ReceivedAt is when the gateway took the message off the platform's
+	// stream; zero from a gateway that polls its platform.
+	ReceivedAt time.Time `json:"received_at,omitzero"`
 }
 
 // InboundReply is the parent of a threaded reply: the id a reply send takes,

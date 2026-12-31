@@ -21,7 +21,7 @@ func (a *App) buildRegistry() []Command {
 		},
 		{
 			Trigger: "!audio",
-			Help:    "What's playing on the background audio; admins switch the bed or tune a SomaFM channel",
+			Help:    "What's playing on the background audio; admins switch the bed or tune a radio station",
 			Aliases: []string{"!bed", "!carsound", "!carhum", "!radio"},
 			Handler: a.audioCmd,
 		},
@@ -60,6 +60,13 @@ func (a *App) buildRegistry() []Command {
 			Aliases:            []string{"!search", "!goto"},
 			Handler:            a.findCmd,
 			RequiresSubscriber: true,
+		},
+		{
+			Trigger:        "!similar",
+			Help:           "Jump to a moment from another day that looks like the one on screen",
+			Aliases:        []string{"!seenthis", "!lookalike", "!dejavu"},
+			Handler:        a.similarCmd,
+			RequiresFollow: true,
 		},
 		{
 			Trigger:        "!skip",
@@ -137,7 +144,7 @@ func (a *App) buildRegistry() []Command {
 			Help:    "The YouTube channel link",
 			Aliases: []string{"!yt"},
 			Handler: func(ctx context.Context, _ *users.User, _ []string) {
-				a.Reply(ctx, "Subscribe on YouTube: https://www.youtube.com/channel/UC8Q7uFC1Xyr2ZnTWOk9Aizg")
+				a.Reply(ctx, "Subscribe on YouTube: https://www.youtube.com/@adanalife_")
 			},
 		},
 		{
@@ -185,8 +192,15 @@ func (a *App) buildRegistry() []Command {
 		{
 			Trigger:        "!weather",
 			Help:           "The weather at the current location",
-			Aliases:        []string{"!meteo"},
+			Aliases:        []string{"!meteo", "!temp", "!temperature"},
 			Handler:        a.weatherCmd,
+			RequiresFollow: true,
+		},
+		{
+			Trigger:        "!elevation",
+			Help:           "How high above sea level the current location is",
+			Aliases:        []string{"!altitude"},
+			Handler:        a.elevationCmd,
 			RequiresFollow: true,
 		},
 		{
@@ -255,9 +269,16 @@ func (a *App) buildRegistry() []Command {
 		{
 			Trigger:        "!miles",
 			Help:           "Your accumulated miles",
-			Aliases:        []string{"!points"},
+			Aliases:        []string{"!points", "!watchtime", "!mileage", "!milage"},
 			Handler:        a.milesCmd,
 			RequiresFollow: true,
+		},
+		{
+			Trigger:            "!realmiles",
+			Help:               "Real road miles you've watched",
+			Aliases:            []string{"!odometer"},
+			Handler:            a.realMilesCmd,
+			RequiresSubscriber: true,
 		},
 		{
 			Trigger:       "!givemiles",
@@ -294,7 +315,7 @@ func (a *App) buildRegistry() []Command {
 			// actually type, in both spellings a question mark produces —
 			// the matcher compares whole words, so "this?" is not "this".
 			Aliases: []string{
-				"!tripbot", "!city", "!town", "!where", "!loc", "!loclistion",
+				"!tripbot", "!city", "!town", "!where", "!loc", "!loclistion", "!map",
 				"where is this", "where is this?",
 			},
 			Handler:        a.locationCmd,
@@ -303,7 +324,7 @@ func (a *App) buildRegistry() []Command {
 		{
 			Trigger:        "!leaderboard",
 			Help:           "This month's top 10 by miles",
-			Aliases:        []string{"!monthlyleaderboard", "!lb", "!mlb", "!ldb", "!ldbd", "!top"},
+			Aliases:        []string{"!monthlyleaderboard", "!lb", "!mlb", "!ldb", "!ldbd", "!top", "!leader"},
 			Handler:        a.monthlyMilesLeaderboardCmd,
 			RequiresFollow: true,
 		},
@@ -329,11 +350,29 @@ func (a *App) buildRegistry() []Command {
 			RequiresFollow: true,
 		},
 		{
+			Trigger:        "!lastmonth",
+			Help:           "Last month's final boards: the podium for miles, correct guesses and guessr",
+			Aliases:        []string{"!lastleaderboard", "!lastlb"},
+			Handler:        a.lastMonthCmd,
+			RequiresFollow: true,
+		},
+		{
 			Trigger:        "!guessr",
 			Help:           "The dashcam guessing game leaderboard; add 'monthly' for the running total",
 			Aliases:        []string{"!guessrleaderboard", "!grlb"},
 			Handler:        a.guessrLeaderboardCmd,
 			RequiresFollow: true,
+		},
+		{
+			Trigger: "!favorite",
+			Help:    "Star the moment on screen, with an optional note: !favorite <what's good about it>",
+			Aliases: []string{"!fav", "!bookmark"},
+			Handler: a.favoriteCmd,
+		},
+		{
+			Trigger: "!trim",
+			Help:    "Report a stretch of this clip that should be cut, with an optional note: !trim <what's wrong>",
+			Handler: a.trimCmd,
 		},
 		{
 			Trigger:        "!report",
@@ -348,19 +387,11 @@ func (a *App) buildRegistry() []Command {
 			Aliases: []string{"!music"},
 			Handler: a.songCmd,
 		},
-		{
-			Trigger: "!somafm",
-			Help:    "The SomaFM link, whose channels are the background audio",
-			Handler: func(ctx context.Context, _ *users.User, _ []string) {
-				a.Reply(ctx, "Stream music by SomaFM — https://somafm.com")
-			},
-		},
 	}
 }
 
 // Platform names for App.Platform. Add a constant here when a new streaming
-// platform (Kick, …) comes online; platform-specific commands then reference
-// it via Command.Platforms.
+// platform (Kick, …) comes online.
 const (
 	platformTwitch    = "twitch"
 	platformYouTube   = "youtube"
@@ -386,16 +417,15 @@ func (a *App) platform() string {
 // control" subset, plus the !state/!location info commands.
 // Identity/miles commands (!miles, !leaderboard, !guess, …), the Twitch-only
 // !followage, and the admin commands (!middle, !secretinfo, !shutdown, !makebot,
-// !unbot) are excluded: those are per-user identity/score state. !somafm is
-// excluded too — it credits a bed that only Twitch defaults to. Aliases come
+// !unbot) are excluded: those are per-user identity/score state. Aliases come
 // along with their trigger, so only triggers are listed.
 var v1Commands = map[string]bool{
 	"!version": true, "!uptime": true, "!commands": true,
-	"!gas": true, "!report": true,
+	"!gas": true, "!report": true, "!favorite": true, "!trim": true,
 	// background audio (every platform's scene ships the one bed source)
 	"!song": true, "!audio": true,
 	// info (read current-video state only)
-	"!weather": true, "!time": true, "!date": true, "!sunset": true,
+	"!weather": true, "!elevation": true, "!time": true, "!date": true, "!sunset": true,
 	"!state": true, "!location": true, "!direction": true, "!speed": true,
 	// playback control (drives this platform's playout pipeline)
 	"!timewarp": true, "!jump": true, "!skip": true, "!back": true, "!daytime": true,
@@ -468,21 +498,12 @@ var platformHasSubscribers = map[string]bool{
 }
 
 // commandEnabled reports whether cmd should be indexed for dispatch on this
-// App's platform. Two orthogonal concerns, in order:
-//
-//  1. Platform-specific commands declare their scope via Command.Platforms. A
-//     command with a non-nil Platforms is governed solely by it — indexed on
-//     exactly the listed platforms, on every platform. This is symmetric: no
-//     platform is special, and a new Kick/TikTok-only command just lists itself.
-//  2. Cross-platform commands (Platforms == nil) are gated by the platform's
-//     declared commandScope: a scopeFull platform (Twitch today) runs them all;
-//     every other platform runs only the vetted v1Commands allowlist. The
-//     conservative default (scopeV1 for any undeclared platform) means a new
-//     platform is restricted to the allowlist, never handed the full surface.
+// App's platform, gated by the platform's declared commandScope: a scopeFull
+// platform (Twitch today) runs them all; every other platform runs only the
+// vetted v1Commands allowlist. The conservative default (scopeV1 for any
+// undeclared platform) means a new platform is restricted to the allowlist,
+// never handed the full surface.
 func (a *App) commandEnabled(cmd *Command) bool {
-	if len(cmd.Platforms) > 0 {
-		return slices.Contains(cmd.Platforms, a.platform())
-	}
 	if platformCommandScope[a.platform()] == scopeFull {
 		return true
 	}

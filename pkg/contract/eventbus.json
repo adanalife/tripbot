@@ -55,6 +55,15 @@
           "color": {
             "type": "string"
           },
+          "video_id": {
+            "type": "integer"
+          },
+          "video_file": {
+            "type": "string"
+          },
+          "video_ts_sec": {
+            "type": "number"
+          },
           "emitted_at": {
             "type": "string",
             "format": "date-time"
@@ -132,6 +141,28 @@
           },
           "message": {
             "type": "string"
+          },
+          "followers": {
+            "type": "integer"
+          },
+          "account_created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "broadcaster_type": {
+            "type": "string"
+          },
+          "avatar_url": {
+            "type": "string"
+          },
+          "miles": {
+            "type": "number"
+          },
+          "guesses": {
+            "type": "integer"
+          },
+          "guesses_correct": {
+            "type": "integer"
           },
           "emitted_at": {
             "type": "string",
@@ -340,17 +371,11 @@
           "voicing": {
             "type": "string"
           },
-          "album": {
-            "type": "string"
-          },
           "playing_album": {
             "type": "string"
           },
           "track": {
             "type": "string"
-          },
-          "shuffle": {
-            "type": "boolean"
           },
           "pending": {
             "$ref": "#/$defs/AudioBedSwitch"
@@ -366,7 +391,6 @@
           "playing",
           "station",
           "voicing",
-          "shuffle",
           "emitted_at"
         ]
       }
@@ -409,6 +433,36 @@
           "subscribers_only",
           "emote_only",
           "unique_only",
+          "emitted_at"
+        ]
+      }
+    },
+    "chat_held": {
+      "subject": "tripbot.{env}.chat.held.{platform}",
+      "wildcard": "tripbot.{env}.chat.held.*",
+      "transport": "jetstream",
+      "stream": "TRIPBOT_CHAT_HELD",
+      "schema": {
+        "type": "object",
+        "title": "ChatHeld",
+        "properties": {
+          "platform": {
+            "type": "string"
+          },
+          "held": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/HeldMessage"
+            }
+          },
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "platform",
+          "held",
           "emitted_at"
         ]
       }
@@ -586,9 +640,6 @@
         "station": {
           "type": "string"
         },
-        "album": {
-          "type": "string"
-        },
         "voicing": {
           "type": "string"
         },
@@ -636,6 +687,43 @@
         "key",
         "description",
         "enabled"
+      ]
+    },
+    "HeldMessage": {
+      "type": "object",
+      "title": "HeldMessage",
+      "properties": {
+        "message_id": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "author_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "held_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "message_id",
+        "author",
+        "author_id",
+        "text",
+        "category",
+        "level",
+        "held_at"
       ]
     }
   }

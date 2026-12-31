@@ -32,10 +32,11 @@ type Sessions interface {
 	BonusMiles(u users.User) float32
 	// CorrectMiles applies a manual miles delta (may be negative) to a user's
 	// lifetime total and current monthly scoreboard, persisting immediately,
-	// and returns the new lifetime total. Backs !givemiles. An error means
+	// and returns the new lifetime total and the delta applied to it (a
+	// clawback is clamped at the lifetime balance). Backs !givemiles. An error means
 	// nothing was persisted and the returned total is meaningless — don't
 	// report it, and don't record a correction event.
-	CorrectMiles(ctx context.Context, username string, delta float32) (float32, error)
+	CorrectMiles(ctx context.Context, username string, delta float32) (total, applied float32, err error)
 	// Shutdown logs out every in-memory session, flushing each user's
 	// state to the DB. Called by !shutdown before the process exits.
 	Shutdown(ctx context.Context)
@@ -57,6 +58,9 @@ type Sessions interface {
 	// followers always, everyone else once a day. Mutates u's last-command
 	// timestamp when it grants.
 	HasCommandAvailable(ctx context.Context, u *users.User) bool
+	// SetLastLocationTime starts u's !guess cooldown after a reveal
+	// (!location, !state), on u and on the live session entry.
+	SetLastLocationTime(u *users.User)
 	// GiveEveryoneMiles grants gift miles to every logged-in viewer.
 	GiveEveryoneMiles(gift float32)
 	// LoggedInCount is the number of viewers with a live session.
@@ -114,11 +118,11 @@ func (r realSessions) BonusMiles(u users.User) float32 {
 	return r.s.BonusMiles(u)
 }
 
-func (r realSessions) CorrectMiles(ctx context.Context, username string, delta float32) (float32, error) {
+func (r realSessions) CorrectMiles(ctx context.Context, username string, delta float32) (total, applied float32, err error) {
 	if r.s == nil {
 		// The read-only guards above can fall back to a zero value, but a
 		// correction that never reached a session can't report a total.
-		return 0, errors.New("chatbot: sessions adapter has no session state")
+		return 0, 0, errors.New("chatbot: sessions adapter has no session state")
 	}
 	return r.s.CorrectMiles(ctx, username, delta)
 }
@@ -163,6 +167,14 @@ func (r realSessions) HasCommandAvailable(ctx context.Context, u *users.User) bo
 		return true
 	}
 	return r.s.HasCommandAvailable(ctx, u)
+}
+
+func (r realSessions) SetLastLocationTime(u *users.User) {
+	if r.s == nil {
+		u.SetLastLocationTime()
+		return
+	}
+	r.s.SetLastLocationTime(u)
 }
 
 func (r realSessions) GiveEveryoneMiles(gift float32) {

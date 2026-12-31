@@ -9,6 +9,767 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.36.0] — 2026-12-30
+
+### Console / API
+
+- **YouTube's audience is sampled too.** The YouTube instance now writes a `viewer_samples` row a minute from the gateway's `GET /v1/viewers`, so the viewer series, the per-clip audience and the per-state figures have a second platform. Those rows carry no chatter total (migration 083 makes `viewer_samples.count` nullable), so the chatter averages, the peak-chatters figure and the footage panel's `platforms` list read only the rows that counted chat. ([#1982](https://github.com/adanalife/tripbot/pull/1982))
+
+### Fixes
+
+- A chat line Twitch throttles is no longer dropped: the bot waits out the refill the gateway names and sends it once more. ([#1985](https://github.com/adanalife/tripbot/pull/1985))
+
+### CI / Tooling
+
+- The clip-slug date parser has a fuzz target (`FuzzSlugDate`), so the scheduled fuzz run covers the last hand-written parser of pipeline-supplied names. ([#1983](https://github.com/adanalife/tripbot/pull/1983))
+- A test replays a burst of 100 chat commands behind a slow platform and checks that `tripbot_chat_wait_seconds` stays flat. ([#1986](https://github.com/adanalife/tripbot/pull/1986))
+
+## [v6.35.0] — 2026-12-30
+
+### Console / API
+
+- `GET /api/insights/commands` takes `?unknown=N` (default 10, up to 200) to read past the ten most-typed unknown commands. ([#1978](https://github.com/adanalife/tripbot/pull/1978))
+- `GET /api/map/playhead` carries `next_state`: the state the footage crosses into next and the seconds of playback until it does. ([#1980](https://github.com/adanalife/tripbot/pull/1980))
+
+## [v6.34.1] — 2026-12-28
+
+### Onscreens
+
+- The minimap, the state flag and the rotators' location move as soon as the clip changes, instead of up to a minute later ([#1972](https://github.com/adanalife/tripbot/pull/1972))
+
+## [v6.34.0] — 2026-12-28
+
+### Chatbot
+
+- A viewer's shared Twitch watch streak reaches the console's chat panel (needs `user:read:chat` on the broadcaster grant) ([#1968](https://github.com/adanalife/tripbot/pull/1968))
+
+### Onscreens
+
+- The state flag is back as the `stateflag` overlay: `!state` and a solved `!guess` put the flag of the state just named on the HUD for ten seconds. ([#1965](https://github.com/adanalife/tripbot/pull/1965))
+
+### Console / API
+
+- `GET /api/moderation/score` tallies one moderator's chat deletes — total, today, day streak and fastest delete — from the console's audit rows. ([#1969](https://github.com/adanalife/tripbot/pull/1969))
+
+### Fixes
+
+- The radio station a platform is tuned to survives a restart, instead of reverting to the first station in the list. ([#1966](https://github.com/adanalife/tripbot/pull/1966))
+
+## [v6.33.0] — 2026-12-26
+
+### Chatbot
+
+- `!map` answers like `!location`, `!temp` and `!temperature` like `!weather`, `!mileage` and `!milage` like `!miles`, and `!leader` like `!leaderboard`: the commands viewers typed most that nothing answered. ([#1963](https://github.com/adanalife/tripbot/pull/1963))
+
+## [v6.32.0] — 2026-12-24
+
+### Chatbot
+
+- **`!similar` asks "seen this before?"** — it jumps to a moment from another day that looks like the one on screen (aliases `!seenthis`, `!lookalike`, `!dejavu`). The frame on screen is the query, so there is no model hop; followers can run it, on the same 20-second playback rate-limit as `!find`. ([#1693](https://github.com/adanalife/tripbot/pull/1693))
+- Viewer commands have a standing cap of 60 a minute per platform, several times the busiest minute on record: past it, commands are dropped without a reply or an event row and chat is told once a minute to slow down. Mods and the broadcaster are exempt, and the `emergency.command_budget` switch still tightens the cap to 30. ([#1952](https://github.com/adanalife/tripbot/pull/1952))
+
+### Onscreens
+
+- Rotator lines can name the viewer leading the month's miles with `$miles_leader`, carried on a general `rotator.var` subject any producer can publish a named value to. ([#1954](https://github.com/adanalife/tripbot/pull/1954))
+- The right corner rotator points Facebook, TikTok and Instagram viewers at the YouTube stream: "Now available on `!youtube`" where the bot can answer, and the channel by name ("YouTube: @adanalife_") in the promo pool shown where it cannot. Not on Twitch or on YouTube itself. A platform whose rotator copy has been edited in the console keeps its stored copy. ([#1957](https://github.com/adanalife/tripbot/pull/1957))
+- The minimap shows on production, and only while the console's `map on` has it switched on. ([#1961](https://github.com/adanalife/tripbot/pull/1961))
+
+### Fixes
+
+- `!realmiles` stays quiet when replies are switched off, and its answer threads under the message that asked. ([#1956](https://github.com/adanalife/tripbot/pull/1956))
+- A clip change read while the database is failing keeps the previous clip and is read again on the next tick, instead of announcing an empty video for the whole clip. ([#1958](https://github.com/adanalife/tripbot/pull/1958))
+- The lifetime stats gather no longer ends when its caller hangs up, so a slow scan finishes and is cached instead of restarting on every ask. ([#1959](https://github.com/adanalife/tripbot/pull/1959))
+- When the hourly corpus-route rebuild fails, the map keeps the route it already had instead of going empty. ([#1960](https://github.com/adanalife/tripbot/pull/1960))
+
+## [v6.31.0] — 2026-12-24
+
+### Chatbot
+
+- Viewer rollups now track `real_miles` — the actual road miles the van drove during the clips each viewer watched, derived from the play timeline and per-clip distances. ([#1147](https://github.com/adanalife/tripbot/pull/1147))
+- New subscriber-only `!realmiles` (alias `!odometer`): how many real road miles the van drove during the clips you watched — completed sessions plus the current one, live. ([#1148](https://github.com/adanalife/tripbot/pull/1148))
+- A viewer session reaching 24 hours records a `session_over_24h` event, so long stays in chat are visible. Miles keep accruing as usual. ([#1578](https://github.com/adanalife/tripbot/pull/1578))
+- `!elevation` (alias `!altitude`) says how high above sea level the current spot is, in feet and meters. ([#1949](https://github.com/adanalife/tripbot/pull/1949))
+- `!watchtime` is an alias for `!miles`, the trigger viewers from other channels reach for. ([#1953](https://github.com/adanalife/tripbot/pull/1953))
+
+### Playout
+
+- commands.json now carries the playout playback subjects, the lastplayed record and the OBS reload, so playout and the console read them instead of spelling them by hand. ([#1955](https://github.com/adanalife/tripbot/pull/1955))
+
+### Fixes
+
+- Viewer sessions of 24 hours or more now count in the rollups, the stats page's rank changes, visit insights and `backfill-miles`, instead of being dropped as missed logouts. Only old events with no session ID still use that rule. ([#1578](https://github.com/adanalife/tripbot/pull/1578))
+- With the emergency command budget or per-user cooldown switched on, ordinary chat that happens to open with a bare alias ("hi everyone", "hey chat", "guess what") no longer spends them. Thirty viewers greeting a raid used the whole 30-a-minute budget, and every command after that was dropped unanswered. ([#1941](https://github.com/adanalife/tripbot/pull/1941))
+- The follower diff records a mass unfollow once a second read still shows it, instead of refusing the same drop every six hours and never reaching the follows behind it. ([#1943](https://github.com/adanalife/tripbot/pull/1943))
+- Chatter the bare "guess" alias catches ("guess what, I'm back") no longer gets the "I recently told you the answer" refusal or a recorded cooldown refusal after a reveal. ([#1944](https://github.com/adanalife/tripbot/pull/1944))
+- A radio station that is down or sends no song metadata costs one fetch per 30 s, not one 5 s fetch per `!song` and console poll, each waiting on the one before. ([#1945](https://github.com/adanalife/tripbot/pull/1945))
+- A chat ignore list that fails to load at boot is retried each minute, instead of leaving every ignored viewer answered until the next restart. ([#1946](https://github.com/adanalife/tripbot/pull/1946))
+- The map's full-route read finishes and is cached even when the caller that started it hangs up, instead of being canceled and started over. ([#1948](https://github.com/adanalife/tripbot/pull/1948))
+
+## [v6.30.0] — 2026-12-23
+
+### Chatbot
+
+- Tripbot stays quiet when the broadcaster posts a bare "hey" or "hello" in chat: those are aimed at a viewer, not the bot. ([#1933](https://github.com/adanalife/tripbot/pull/1933))
+- Chat replies are sent from a queue instead of the loop that reads chat, paced to the platform's rate limit: a slow send no longer stalls every later message, and when the bot has more to say than the platform allows it drops the rotating chatter and follow thank-yous before a command's answer (counted in `tripbot_chat_sends_shed_total`). ([#1937](https://github.com/adanalife/tripbot/pull/1937))
+
+### Onscreens
+
+- `task onscreens:sample` serves every overlay filled with sample content, for judging them in a browser with no bot or stream. ([#1929](https://github.com/adanalife/tripbot/pull/1929))
+- The HUD page's `?preview` lists every box you moved or resized as paste-ready `hudLayout` values (click to copy), and the arrow keys nudge the last box touched (Shift for 10px). ([#1931](https://github.com/adanalife/tripbot/pull/1931))
+
+### Fixes
+
+- A viewer-session reconcile that runs past its 61-second interval is no longer joined by the next one, which could log the same arriving viewers in twice. ([#1938](https://github.com/adanalife/tripbot/pull/1938))
+- tripbot's Postgres pool is bounded at 20 connections per process, so a busy chat waits for a connection instead of taking the database's last ones. ([#1939](https://github.com/adanalife/tripbot/pull/1939))
+- A reconcile tick logs arrivals in, logs departures out and checkpoints miles in a fixed number of statements per 1,000 viewers instead of three to five per viewer. On a local Postgres, 5,000 arrivals in one tick drop from 26 s to 0.2 s, 5,000 departures from 18 s to 0.25 s and a 5,000-viewer checkpoint from 11 s to 0.1 s, so a raid no longer outlasts the 61 s tick or a shutdown its grace period. ([#1940](https://github.com/adanalife/tripbot/pull/1940))
+
+### CI / Tooling
+
+- The release-please workflow can be run by hand, to rebase a stale release branch onto main. ([#1932](https://github.com/adanalife/tripbot/pull/1932))
+- A weekly `fuzz` workflow runs every `Fuzz*` target for a minute each, and `task fuzz` does the same locally. ([#1935](https://github.com/adanalife/tripbot/pull/1935))
+- A PR opened with labels no longer risks a canceled `gates / gates` run blocking its merge: label events run in their own concurrency group. ([#1936](https://github.com/adanalife/tripbot/pull/1936))
+
+### Cleanup
+
+- Four log lines that carried a viewer's name under `user` now use `username`, the key every other line uses, so one filter finds them all. ([#1934](https://github.com/adanalife/tripbot/pull/1934))
+
+## [v6.29.0] — 2026-12-22
+
+### Onscreens
+
+- One page, `/onscreens/render/hud`, carries every overlay at its place on the canvas, so OBS can load a single full-screen browser source instead of one per overlay. ([#1925](https://github.com/adanalife/tripbot/pull/1925))
+- Opening an overlay page with `?preview` in a browser outlines every box, shows hidden ones, and lets you drag and resize them, reading out the position to copy back into the layout. ([#1925](https://github.com/adanalife/tripbot/pull/1925))
+
+### Console / API
+
+- The follow event carries the follower's avatar as `avatar_url`, for the follow push to show. ([#1927](https://github.com/adanalife/tripbot/pull/1927))
+
+### CI / Tooling
+
+- The weekly spell-check no longer fails on a test variable name. ([#1926](https://github.com/adanalife/tripbot/pull/1926))
+
+## [v6.28.1] — 2026-12-20
+
+### Fixes
+
+- `!location` and the other per-moment answers prefer a coordinate from the recording's own GPS track the way they prefer one read off the frame. ([#1921](https://github.com/adanalife/tripbot/pull/1921))
+
+## [v6.28.0] — 2026-12-19
+
+### Console / API
+
+- The console can star and note a user tripbot hasn't seen chat yet, such as a new follower — the mark files a row for them, with no visit counted. ([#1918](https://github.com/adanalife/tripbot/pull/1918))
+- `GET /api/footage/rulings`: every piece a reviewer ruled on, newest ruling first, for the console's list of rulings ([#1920](https://github.com/adanalife/tripbot/pull/1920))
+
+### CI / Tooling
+
+- A failed scheduled lint or security sweep is reported to the alerts channel. ([#1917](https://github.com/adanalife/tripbot/pull/1917))
+
+## [v6.27.0] — 2026-12-18
+
+### Chatbot
+
+- `!youtube` links the channel by its handle, youtube.com/@adanalife_. ([#1916](https://github.com/adanalife/tripbot/pull/1916))
+
+### Console / API
+
+- New YouTube subscribers reach the console: the follower diff publishes each one as a follow event, so it shows in the chat log and pushes to phones that get follow alerts. ([#1915](https://github.com/adanalife/tripbot/pull/1915))
+
+### Fixes
+
+- The ignore-list endpoint refuses a `duration_s` past a year, rather than letting a huge one wrap into a negative duration. ([#1913](https://github.com/adanalife/tripbot/pull/1913))
+
+## [v6.26.0] — 2026-12-17
+
+### Chatbot
+
+- Follow and subscribe events record the clip on screen and the playhead when the notice arrived, so the log can say which footage earns follows and subs. ([#1910](https://github.com/adanalife/tripbot/pull/1910))
+
+### Console / API
+
+- Trend chevrons on the insight and song boards compare a window with the same number of days before it, so a 90-day board is set beside the previous 90 days instead of the same window a day earlier. All time still compares with a day ago. ([#1912](https://github.com/adanalife/tripbot/pull/1912))
+
+### CI / Tooling
+
+- Chatbot tests for the abuse gates: a reveal starts the guess cooldown, held reports are counted once and logged without alerting, the no-names switch covers every named board, and an anonymous cheer is never named. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- EventSub tests cover an anonymous cheer reaching its handler and a refused channel.cheer reporting the bits:read scope. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- Tests for the chat ignore list: an add applies without a reload, a re-add replaces reason and expiry, a lift is scoped to its platform, and a failed write leaves the list and the API answer honest. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- Tests for the footage-report revert: a failed delete answers 500, and an empty username never matches the console's own marks. ([#1900](https://github.com/adanalife/tripbot/pull/1900))
+- Tests pin the cheer thank-you's metric label, the reveal cooldown reaching the live session, and a failed YouTube follow write failing the follower diff. ([#1908](https://github.com/adanalife/tripbot/pull/1908))
+
+### Cleanup
+
+- US spellings in the last identifiers and test strings that had British ones, and the promo-mode comment names the ungraduated reply overlay. ([#1909](https://github.com/adanalife/tripbot/pull/1909))
+
+## [v6.25.0] — 2026-12-17
+
+### Chatbot
+
+- `!find` no longer holds up the rest of chat while it searches: the search and the jump run beside the chat loop instead of on it. ([#1901](https://github.com/adanalife/tripbot/pull/1901))
+- New `tripbot_chat_wait_seconds` histogram: how long an inbound chat message waited between the gateway receiving it and tripbot starting to handle it. It is the series that shows a chat flood, which arrives as lag rather than errors. ([#1903](https://github.com/adanalife/tripbot/pull/1903))
+
+### Console / API
+
+- A database migration is now recorded: at boot each instance writes a `deploy` event for the `schema` component carrying the migration version, so the console's audit page shows when a schema change arrived beside the deploys. ([#1906](https://github.com/adanalife/tripbot/pull/1906))
+
+### Fixes
+
+- Debug-level logs no longer ship to Grafana Cloud Loki; the onscreens state poll alone sent about 3 million a day. ([#1902](https://github.com/adanalife/tripbot/pull/1902))
+- A `!location` on a clip with no stored state no longer erases the reveal before it, so a guess at a state someone named a moment earlier is still stamped with who gave it away. ([#1905](https://github.com/adanalife/tripbot/pull/1905))
+
+## [v6.24.0] — 2026-12-14
+
+### Chatbot
+
+- YouTube follows are recorded as `follow` events, noticed by the follower diff since YouTube sends no follow notice. ([#1897](https://github.com/adanalife/tripbot/pull/1897))
+- Cheers are thanked in chat: the bot subscribes to `channel.cheer` and thanks the cheerer by name with the amount (anonymous cheers stay anonymous). Needs `bits:read` on the broadcaster grant. ([#1898](https://github.com/adanalife/tripbot/pull/1898))
+
+## [v6.23.0] — 2026-12-13
+
+### Chatbot
+
+- Record `unfollow` events. No platform emits one, so a six-hourly job diffs the gateway's follower list (Twitch, and YouTube's public subscribers) against a stored snapshot (`follower_snapshots`, migration 078) and writes an `unfollow` row for each account that disappeared, with its user id and the last time it was seen. A read that loses more than a fifth of the channel is refused as a bad read. ([#1893](https://github.com/adanalife/tripbot/pull/1893))
+
+## [v6.22.0] — 2026-12-12
+
+### Chatbot
+
+- Emergency switches for a chat flood, all off by default and flipped from the admin console's flags list: `emergency.commands_mods_only` silently drops commands from everyone but mods, `emergency.follower_gate` turns on the follower-only command gate (replacing a compile-time toggle), `emergency.quiet_follows` records new follows without the chat thank-you, `emergency.user_cooldown` lets each viewer run one command per 10 seconds, `emergency.command_budget` caps viewer commands at 30 per rolling minute per platform, `emergency.no_replies` runs viewer commands without answering them, and `emergency.skip_chat_log` stops storing and logging ordinary chat lines while the console chat pane keeps showing them. ([#1882](https://github.com/adanalife/tripbot/pull/1882))
+- `!guess` waits 5 s after a warp before it opens again, so a crowd guessing every state can't chain warps faster than the overlay clears. ([#1884](https://github.com/adanalife/tripbot/pull/1884))
+- `!report` sends at most 3 alerts per 5 minutes channel-wide (a Sentry event and a Discord post each); reports past that are logged at Info and counted on the next alert. ([#1885](https://github.com/adanalife/tripbot/pull/1885))
+- Bot replies to `!find`, `!jump`/`!state`, `!help` and `!followage` no longer repeat what the viewer typed, so nobody can put words in the bot's mouth — on TikTok and Instagram that reply is on the broadcast. ([#1886](https://github.com/adanalife/tripbot/pull/1886))
+- Every `!find` search, hit or miss, starts a channel-wide 5 s find cooldown, and the embed request gives up after 5 s instead of 10, so a flood of misses can't stall chat commands. ([#1887](https://github.com/adanalife/tripbot/pull/1887))
+- New `emergency.find_off` switch turns `!find` off for everyone but the broadcaster, so no search reaches the embed responder. ([#1887](https://github.com/adanalife/tripbot/pull/1887))
+- Playback commands (`!timewarp`, `!jump`, `!daytime`, `!skip`, `!back`, `!find`) open again 5 s after a jump instead of 20, and the wait reply is "Still warping! Try again in a few seconds." in place of "Not yet; enjoy the moment!". ([#1888](https://github.com/adanalife/tripbot/pull/1888))
+- The bot keeps an ignore list per platform: an ignored viewer's lines are still recorded and shown in the console, but they get no command, reply or overlay. The console reads and edits it through `/api/chat/ignores`. ([#1889](https://github.com/adanalife/tripbot/pull/1889))
+- New `emergency.no_names_on_screen` switch keeps viewer names off the overlay: the timewarp plays without its @-credit, the miles and guess leaderboards answer in chat only, and the leaderboard rotation pauses. ([#1890](https://github.com/adanalife/tripbot/pull/1890))
+
+### Console / API
+
+- New `GET /api/events` reads stored event rows of the asked-for types back, newest first and paged by id, filtered by who acted, for the console's audit page. ([#1883](https://github.com/adanalife/tripbot/pull/1883))
+- `POST /api/footage/reports/revert` takes one viewer's chat marks on a platform off every clip, for the console's user card. ([#1891](https://github.com/adanalife/tripbot/pull/1891))
+- `GET /api/footage/reports` takes `?who=` to list one viewer's reports, for the console's user card. ([#1891](https://github.com/adanalife/tripbot/pull/1891))
+
+### Fixes
+
+- Built with Go 1.26.12 and golang.org/x/net 0.64.0, which fix GO-2026-7051 and GO-2026-7052. ([#1880](https://github.com/adanalife/tripbot/pull/1880))
+- A `!location` or `!state` reveal starts the viewer's `!guess` cooldown again; it was written to a per-message copy and lost. ([#1884](https://github.com/adanalife/tripbot/pull/1884))
+
+## [v6.21.0] — 2026-12-10
+
+### Chatbot
+
+- The console's follow event carries the new follower's lifetime miles and state-guess record when they have any. ([#1876](https://github.com/adanalife/tripbot/pull/1876))
+
+### Fixes
+
+- A background-audio switch keeps its pending marker until OBS has answered, so the console no longer shows the new station as live while the old one is still playing. ([#1879](https://github.com/adanalife/tripbot/pull/1879))
+
+## [v6.20.0] — 2026-12-07
+
+### Chatbot
+
+- The follow event sent to the console carries the new follower's own follower count, account creation date and creator tier, read from the gateway's `/v1/users/{login}/profile`. A gateway without that route leaves the event as it was. ([#1874](https://github.com/adanalife/tripbot/pull/1874))
+
+### Deploy / Infra
+
+- tripbot Deployments roll with `Recreate`, so a rollout never runs two pods on one platform and the old pod's un-banked lifetime miles are no longer overwritten by the new one. ([#1837](https://github.com/adanalife/tripbot/pull/1837))
+
+## [v6.19.1] — 2026-12-04
+
+### Fixes
+
+- The `obs_background_audio_on_fallback` help text names the radio's real fallback — the album, or the car hum when the album has no tracks — and says it reads 1 from boot until the station first answers. ([#1867](https://github.com/adanalife/tripbot/pull/1867))
+- The timewarp overlay still plays, uncredited, when its command arrives with a body that won't decode. ([#1868](https://github.com/adanalife/tripbot/pull/1868))
+
+## [v6.19.0] — 2026-11-30
+
+### Onscreens
+
+- A `weather` onscreen: the condition icon and temperature for the playing clip, from the location feed, hidden while there is no reading. ([#1800](https://github.com/adanalife/tripbot/pull/1800))
+
+### CI / Tooling
+
+- The background-audio test for a pending station tune no longer fails about one run in seven: it waits for the bed to switch as well as for the pending flag to clear. ([#1861](https://github.com/adanalife/tripbot/pull/1861))
+- Tests cover the !find embed request against an embedded NATS responder, including its error replies. ([#1863](https://github.com/adanalife/tripbot/pull/1863))
+- Tests cover the per-platform OBS stream, audio bed, and feature-flag event emits. ([#1863](https://github.com/adanalife/tripbot/pull/1863))
+
+## [v6.18.0] — 2026-11-29
+
+### Onscreens
+
+- The backdrop-free timewarp overlay is the default on every platform, with a dark outline on the wordmark and streaks so it reads over bright footage. ([#1799](https://github.com/adanalife/tripbot/pull/1799))
+- A reply overlay shows a command's answer on screen, credited to the chatter who asked, on the platforms whose chat the bot can read but not post to (TikTok, Instagram). Answers queue and show one at a time. ([#1842](https://github.com/adanalife/tripbot/pull/1842))
+- A minimap overlay shows where the van is on a map of the lower 48, with the current state lit up. It is on by default where chat can't ask for the location (TikTok, Instagram, a bot-less YouTube) and off elsewhere until switched on. ([#1844](https://github.com/adanalife/tripbot/pull/1844))
+- An overlay that hasn't been added to the server's graduated list now renders everywhere except production, so a new one can be judged on stage before it reaches a live stream. The six overlays already on stream are graduated. ([#1857](https://github.com/adanalife/tripbot/pull/1857))
+- A gas gauge overlay: an E-to-F bar set by a `gauge.show` command (a level from 0 to 1 and an optional caption), drawn red when nearly empty. Nothing publishes to it yet, and it shows only off production until it graduates. ([#1860](https://github.com/adanalife/tripbot/pull/1860))
+
+## [v6.17.2] — 2026-11-25
+
+### Fixes
+
+- A raid delivered twice at the same moment is thanked once: the repeat-raid fold is guarded against concurrent EventSub handlers. ([#1852](https://github.com/adanalife/tripbot/pull/1852))
+- A guess is marked as following a reveal when someone named that state in the last ten minutes, even after the clip changed; a reveal no longer sticks to a clip that airs again later. ([#1854](https://github.com/adanalife/tripbot/pull/1854))
+- Tapping "now" on a background-audio switch that is already landing no longer applies it a second time. ([#1855](https://github.com/adanalife/tripbot/pull/1855))
+- The map's route overlay asks again after a failed load instead of the browser keeping the empty answer for an hour. ([#1856](https://github.com/adanalife/tripbot/pull/1856))
+
+## [v6.17.1] — 2026-11-25
+
+### Fixes
+
+- A message with no `!` is chat, not a command, even when tripbot answers it: a greeting (`hi`, `hello`) or a question to the room (`where is this`, `no audio`, `is this live`) no longer writes a `command_run` or counts toward the command metrics. `! miles`, `1miles` and a lone `help` still do. ([#1846](https://github.com/adanalife/tripbot/pull/1846))
+- Bump `gorilla/websocket` (indirect, via discordgo) past GO-2026-6278, a weak random source for the WebSocket mask key. ([#1848](https://github.com/adanalife/tripbot/pull/1848))
+- A chat line that opens with a 1 and names no command ("1st time here") is no longer recorded as a refused command. ([#1850](https://github.com/adanalife/tripbot/pull/1850))
+
+### CI / Tooling
+
+- Clear the codespell finding that turned the weekly super-linter run red. ([#1847](https://github.com/adanalife/tripbot/pull/1847))
+
+### Cleanup
+
+- Comments that had drifted from the code they describe are corrected: the miles top-10 comparison window, the audio watchdog's silence threshold, the reveal sources a guess is stamped with, and a doc comment attached to the wrong constant. ([#1851](https://github.com/adanalife/tripbot/pull/1851))
+
+## [v6.17.0] — 2026-11-19
+
+### Misc
+
+- `backfill-miles-driven` measures a clip along its own GPS track when the track is trustworthy, stepping over misread fixes, and falls back to the clip-to-clip chord otherwise; `videos.miles_driven_source` records which. ([#1840](https://github.com/adanalife/tripbot/pull/1840))
+
+## [v6.16.0] — 2026-11-19
+
+### Chatbot
+
+- `!music` and `!song` name the artist and track on the radio without naming the station. ([#1824](https://github.com/adanalife/tripbot/pull/1824))
+- A `!guess` after someone jumps to a named state (`!state California`, `!jump ca`) is stamped with that jump as its reveal, like one after `!location` or a bare `!state`. ([#1826](https://github.com/adanalife/tripbot/pull/1826))
+- The rotating chat tips now suggest `!help <command>` for learning what a single command does. ([#1829](https://github.com/adanalife/tripbot/pull/1829))
+- Viewers now quietly earn milestone achievements for miles traveled, days watched and correct guesses, and a chatter's profile carries their per-state day counts for the console's passport. ([#1835](https://github.com/adanalife/tripbot/pull/1835))
+- The bot posts last month's final boards in chat on its own, once, when the month's standings are frozen: the same podium `!lastmonth` answers, with the final miles board on the overlay. ([#1839](https://github.com/adanalife/tripbot/pull/1839))
+
+### Onscreens
+
+- The middle-text overlay is written back to NATS after a reconnect, so a NATS restart that wiped its storage no longer leaves a later onscreens-server restart without the text. ([#1828](https://github.com/adanalife/tripbot/pull/1828))
+- onscreens-server no longer serves `POST /admin/shutdown`: nothing called it, and any pod in the cluster could restart the overlays with one unauthenticated request. ([#1832](https://github.com/adanalife/tripbot/pull/1832))
+
+### Console / API
+
+- `GET /admin/map/corpus?trimmed=1` serves the footage the trims left off the air — trimmed heads and tails of clips, and season-2 pieces dropped whole — as `trimmed` segments in the route's shape, each meeting the route where it was cut. The default response is unchanged. ([#1823](https://github.com/adanalife/tripbot/pull/1823))
+- `/api/insights/guesses` counts spoiled guesses: `revealed` is the correct guesses made after a chat command named the answer on the same clip, `piggybacked` those where someone else ran it. ([#1827](https://github.com/adanalife/tripbot/pull/1827))
+- `/api/insights/commands`, `/guesses` and `/sessions` take `?bucket=day|week` and add a zero-filled `series` of per-bucket counts (command runs, guesses with `correct`, closed visits) for a trend chart. ([#1831](https://github.com/adanalife/tripbot/pull/1831))
+- The console's find box jumps to a state when given its full name (`utah`), the way `!find utah` does in chat, instead of searching for a scene that looks like the word. ([#1836](https://github.com/adanalife/tripbot/pull/1836))
+
+### Fixes
+
+- Add obs_background_audio_level_fresh and radio_reachable_fresh gauges so dashboards can tell a live background-audio level or radio probe result from a stale last value. ([#1830](https://github.com/adanalife/tripbot/pull/1830))
+
+## [v6.15.0] — 2026-11-18
+
+### Console / API
+
+- The guessed-states board in `/api/insights/guesses` carries `prev_rank` on a `?days` window and on all time too, ranked over the same-length window ending a day earlier; `?month=current` keeps comparing against the month through yesterday. ([#1821](https://github.com/adanalife/tripbot/pull/1821))
+
+## [v6.14.0] — 2026-11-18
+
+### Console / API
+
+- The lifetime miles leaderboard in /api/stats/community carries each row's prev_rank: its place 24 hours ago, reconstructed from the miles earned since. ([#1817](https://github.com/adanalife/tripbot/pull/1817))
+- The command, unknown-command, footage, region and `!song` rankings carry each row's `prev_rank` — its place on the same board a day earlier — so the console can draw trend chevrons on them. ([#1818](https://github.com/adanalife/tripbot/pull/1818))
+- `/api/stats/community` takes `?top_miles_days=1|7|30` to pick the window each top-miles row's `prev_rank` is measured over, and echoes it as `top_miles_days`. ([#1820](https://github.com/adanalife/tripbot/pull/1820))
+
+## [v6.13.0] — 2026-11-16
+
+### Chatbot
+
+- A gift bomb gets one celebration in chat, scaled to the gift (an emote per sub gifted, up to 25, and one mile per sub for everyone in a single grant), instead of two bot lines and a mile grant per recipient, which a big bomb pushed past Twitch's chat rate limit. ([#1803](https://github.com/adanalife/tripbot/pull/1803))
+
+## [v6.12.0] — 2026-11-15
+
+### Console / API
+
+- `GET /api/insights/guesses` ranks states by correct guesses, and with `?month=current` gives each a `prev_rank`: its place through the end of yesterday, for the console's trend chevrons. ([#1806](https://github.com/adanalife/tripbot/pull/1806))
+- Footage day, source and nearby-footage reads fetch every clip's track in one query instead of two per clip (386 round trips for the busiest day). ([#1808](https://github.com/adanalife/tripbot/pull/1808))
+
+### Fixes
+
+- Build with Go 1.26.11, which fixes a net/http vulnerability (GO-2026-6859) in the standard library. ([#1807](https://github.com/adanalife/tripbot/pull/1807))
+
+## [v6.11.0] — 2026-11-08
+
+### Deploy / Infra
+
+- The schema ships in its own `adanalife/tripbot-migrate` image (migrate CLI + `db/migrate` + seed), tagged with the tripbot release; the migrate initContainer and the seed Job run from it and the bot image no longer bundles them. ([#1804](https://github.com/adanalife/tripbot/pull/1804))
+
+## [v6.10.0] — 2026-11-07
+
+### Chatbot
+
+- `!jump` with a word that isn't a state says so, instead of claiming there's no footage for it yet. ([#1789](https://github.com/adanalife/tripbot/pull/1789))
+- Spaceless commands only split when the glued-on word is a state, so `!staterequest` stays an unknown command instead of running `!state request`. ([#1789](https://github.com/adanalife/tripbot/pull/1789))
+- Each guess records who named the clip's location before it (!location / !state) and how long before, so piggybacked guesses can be told apart ([#1794](https://github.com/adanalife/tripbot/pull/1794))
+
+### Console / API
+
+- `GET /api/footage/near?lat=&lng=&n=` lists the clips filmed closest to a point, nearest first, each with its fix and track, for the app's map. ([#1797](https://github.com/adanalife/tripbot/pull/1797))
+
+### Fixes
+
+- The audio watchdog waits about a minute of silence before swapping the radio out for the fallback bed (a wedged source still swaps in ~20s), so the radio's quiet passages no longer pull the stream onto the album. ([#1801](https://github.com/adanalife/tripbot/pull/1801))
+- The broadcast-cap watchdog tries a failed pre-cap restart up to three times instead of giving the broadcast up after the first refusal, so one OBS hiccup at hour 47 no longer lets Twitch's 48-hour cut land. ([#1802](https://github.com/adanalife/tripbot/pull/1802))
+
+## [v6.9.0] — 2026-11-04
+
+### Chatbot
+
+- A raid now reaches the console, tempomat and the TV banner as a raid event, and a quick re-raid from the same channel is thanked once ([#1792](https://github.com/adanalife/tripbot/pull/1792))
+
+### Console / API
+
+- The console can list every report on a moment of a clip — viewers' `!trim`s, bad-coordinate marks, stars: `GET /api/footage/reports` returns the newest 200 (or one `?kind=`), each with its moment in the clip and in the uncut piece. ([#1776](https://github.com/adanalife/tripbot/pull/1776))
+
+## [v6.8.0] — 2026-11-04
+
+### Console / API
+
+- `POST /api/audio` with `{"now": true}` lands a background-audio switch that is waiting out its correction delay straight away, for the console's "do it now" button. ([#1786](https://github.com/adanalife/tripbot/pull/1786))
+
+### Fixes
+
+- EventSub redials after Twitch closes the socket normally instead of going quiet until the next restart: follows, subs and raids keep arriving. ([#1770](https://github.com/adanalife/tripbot/pull/1770))
+- The radio station list follows its mounted file: a list that lands or becomes valid after the bot starts is picked up on the next lookup, no restart needed. ([#1771](https://github.com/adanalife/tripbot/pull/1771))
+
+## [v6.7.0] — 2026-11-03
+
+### Chatbot
+
+- Clips air by live corpus (`CORPORA`, default `s1`, the same key playout boots from), not by whether someone has reviewed them: !state, !daytime and !find draw from every clip in the live set. ([#1768](https://github.com/adanalife/tripbot/pull/1768))
+
+### Console / API
+
+- `GET /api/insights/guesses?month=current` counts the month in progress, the same calendar month the monthly leaderboards do, and echoes it as `month`. ([#1790](https://github.com/adanalife/tripbot/pull/1790))
+
+### CI / Tooling
+
+- The weekly super-linter sweep passes again: codespell 2.4 reads the hyphenated `re-declare` as a misspelling, so it joins the ignore list. ([#1774](https://github.com/adanalife/tripbot/pull/1774))
+
+## [v6.6.0] — 2026-11-03
+
+### Console / API
+
+- A clip's record on `GET /api/videos/{id}` carries `coord_source` and `coord_confidence`, so the console can say where its point came from and why it has no track. ([#1778](https://github.com/adanalife/tripbot/pull/1778))
+- `GET /api/footage/proposals`: every unruled piece auto-trim proposed to trim or drop, for the console's review queue ([#1785](https://github.com/adanalife/tripbot/pull/1785))
+
+### Fixes
+
+- A bed or station picked while the previous switch is still reaching OBS keeps its countdown on the console and in !audio, instead of reading as already applied. ([#1780](https://github.com/adanalife/tripbot/pull/1780))
+- EventSub gives up on a Helix subscribe call after 10s, so one stuck on a dead connection can't keep the listener from redialing. ([#1781](https://github.com/adanalife/tripbot/pull/1781))
+
+### CI / Tooling
+
+- Each push to `main` posts the test suite's total coverage as a `coverage` commit status, which the console's main-CI row shows. ([#1775](https://github.com/adanalife/tripbot/pull/1775))
+- Cover the background-audio radio probe: a station that answers with an error, an empty body, or a handshake and no audio reads down, and the probe's User-Agent is sent. ([#1779](https://github.com/adanalife/tripbot/pull/1779))
+
+## [v6.5.0] — 2026-10-26
+
+### Console / API
+
+- The event bus carries each platform's AutoMod held queue as a retained last value, so the console and tempomat can show holds made before they connected. ([#1763](https://github.com/adanalife/tripbot/pull/1763))
+
+## [v6.4.0] — 2026-10-25
+
+### Console / API
+
+- The whole-route map overlay tags each segment with its season (s1 or s2), so the console can draw each trip on its own. ([#1761](https://github.com/adanalife/tripbot/pull/1761))
+
+## [v6.3.0] — 2026-10-24
+
+### Chatbot
+
+- A `!guess` (or a line starting with "guess") that names no state answers with the usage line instead of counting as a wrong guess. ([#1752](https://github.com/adanalife/tripbot/pull/1752))
+- A follow or subscription during boot is announced in chat instead of racing the chat client's setup, and the timewarp rate limit is safe to read while a console find jumps the playhead. ([#1754](https://github.com/adanalife/tripbot/pull/1754))
+- `!report` (and its "frozen"/"no audio" aliases) goes out once a minute per chatter, so a repeating viewer can't spam the alerts channel. ([#1759](https://github.com/adanalife/tripbot/pull/1759))
+
+### Onscreens
+
+- A middle-text message's auto-hide timer can no longer hide the next message when the two cross. ([#1757](https://github.com/adanalife/tripbot/pull/1757))
+
+### Console / API
+
+- The live leaderboards on /api/leaderboards carry each viewer's place at the start of the day (prev_rank), so the console can show who moved since then. ([#1751](https://github.com/adanalife/tripbot/pull/1751))
+
+### Fixes
+
+- The once-a-day limit for non-followers on gated commands is recorded on the viewer's live session, so it applies when follower gating is on. ([#1750](https://github.com/adanalife/tripbot/pull/1750))
+- The clip on screen is read under a lock, so a command or cron that reads it during a clip switch no longer mixes one clip's name with another's id or coordinates. ([#1753](https://github.com/adanalife/tripbot/pull/1753))
+- Viewers whose user id is above 65,535 load and log in instead of being skipped every session tick. ([#1755](https://github.com/adanalife/tripbot/pull/1755))
+- `POST /api/flags/{key}` refuses a body without `enabled` (400) instead of switching the flag off, and answers 500 rather than 404 when the database write fails. ([#1756](https://github.com/adanalife/tripbot/pull/1756))
+- `cmd/backfill-miles` pairs sessions by session_id the way the rollups do, so a re-run can't shift sessions after an orphaned login. ([#1758](https://github.com/adanalife/tripbot/pull/1758))
+
+## [v6.2.0] — 2026-10-23
+
+### Chatbot
+
+- Record which states and landmarks each viewer has caught on screen, kept server-side for the console; nothing is shown in chat. ([#1012](https://github.com/adanalife/tripbot/pull/1012))
+- `!favorite` (`!fav`, `!bookmark`) stars the moment on screen and `!trim` reports a stretch that should be cut, each with an optional note. Both write the same marks the console sets on a clip, keeping the viewer name and platform. ([#1748](https://github.com/adanalife/tripbot/pull/1748))
+
+### Console / API
+
+- `GET /api/sources/{stem}` carries a dropped piece's own GPS track on its cut (`track`), read from the new `piece_tracks` table the pipeline fills, so the console can map a piece that never aired. ([#1749](https://github.com/adanalife/tripbot/pull/1749))
+
+### CI / Tooling
+
+- A pre-commit hook fails when go.mod's go line and the .tool-versions Go pin disagree, and the pin moves to 1.26.10 to match. ([#1746](https://github.com/adanalife/tripbot/pull/1746))
+
+## [v6.1.0] — 2026-10-22
+
+### Console / API
+
+- `GET /api/videos/{id}` and `/api/sources/{stem}` carry `source_track`: the recording's whole track beside the clip's, cut seconds included, so the console can draw what a trim took out. ([#1743](https://github.com/adanalife/tripbot/pull/1743))
+- A station in the radio list can be marked `"private": true`: it ships in `GET /api/audio`'s `stations` with the flag, for clients that list it for home listening, but the console, `!audio` and the default station never select it as the stream's bed. ([#1745](https://github.com/adanalife/tripbot/pull/1745))
+- The album is no longer a selectable bed: the radio on its default station is every platform's default, and the album library (StreamBeats and wooderCZ's albums, a fixed list) is only what OBS boots on and what the audio watchdog rides out a radio outage on. `GET /api/audio` drops `album`, `albums`, `groups`, `shuffle` and `pending.album`, and the `audio.bed` event drops `album`, `shuffle` and `pending.album`; `!audio` no longer takes an album. ([#1745](https://github.com/adanalife/tripbot/pull/1745))
+
+## [v6.0.1] — 2026-10-21
+
+### Fixes
+
+- The album bed keeps its selection across restarts: a group or whole-share choice is no longer narrowed to the one album OBS is playing, and the selection and shuffle are saved per platform and restored at startup. ([#1741](https://github.com/adanalife/tripbot/pull/1741))
+
+## [v6.0.0] — 2026-10-21
+
+### Console / API
+
+- **Breaking:** the internet-radio background-audio bed is a generic Icecast/Shoutcast bed whose value is `radio` everywhere it is reported (HTTP API, eventbus `AudioBed.Bed`, console state, metric labels). Its stations load at startup from a station list mounted at `/opt/tripbot/assets/radio/stations.json` rather than a list compiled in, and now-playing reads the stream's in-band ICY metadata. The edge-reachability gauge is renamed `radio_reachable` and the watchdog swap direction label is `to_radio`, so alerts and dashboards on the old names need updating; the single-provider credit chat command is removed. ([#1739](https://github.com/adanalife/tripbot/pull/1739))
+
+### Fixes
+
+- Go 1.26.10, for the crypto/x509 advisory GO-2026-6809 (distrust compromised intermediate certificates). ([#1737](https://github.com/adanalife/tripbot/pull/1737))
+- Album tracks in Ogg Opus (`.opus`) are picked up by the album bed and `bin/stage-streambeats`, alongside mp3, flac, m4a and ogg. ([#1740](https://github.com/adanalife/tripbot/pull/1740))
+
+### Cleanup
+
+- tripbot and onscreens-server build their HTTP middleware chain, route tagging, and /version response from one shared implementation. ([#1719](https://github.com/adanalife/tripbot/pull/1719))
+- Removed dead code with no callers: the unused OAuth token writers and refresh lock (the platform-gateway owns token refresh), the chatbot's unused NATS publish seam, the never-set per-command platform list, an unused OBS media-state helper, an unreachable geocode branch in video creation, and an unused video helper. ([#1731](https://github.com/adanalife/tripbot/pull/1731))
+
+## [v5.39.0] — 2026-10-20
+
+### Onscreens
+
+- onscreens-server skips a leaderboard row that is missing its score instead of crashing on it. ([#1725](https://github.com/adanalife/tripbot/pull/1725))
+
+### Console / API
+
+- The console's community scoreboards show only the instance's own platform, instead of interleaving every platform's rankings so that each rank listed two players. ([#1733](https://github.com/adanalife/tripbot/pull/1733))
+
+### Fixes
+
+- A panicking HTTP handler in tripbot or onscreens-server answers 500 and counts toward the HTTP panic metric, instead of being swallowed by the Sentry middleware and returning an empty 200. ([#1716](https://github.com/adanalife/tripbot/pull/1716))
+- A viewer's `!report` text can no longer ping `@everyone`, `@here`, roles or users when it is forwarded to Discord. ([#1717](https://github.com/adanalife/tripbot/pull/1717))
+- **A forced OBS restart no longer leaves the stream dark.** Once OBS accepts the stop, the restart always starts the output again (with retries, on a context that outlives a shutdown), even when the output is never seen to finish stopping or the caller is cancelled. Before, the silent-disconnect watchdog then read the stopped output as an operator stop and stood down, and the broadcast-cap restart had the same gap. ([#1718](https://github.com/adanalife/tripbot/pull/1718))
+- `!givemiles` refuses `nan` and `inf` as an amount instead of writing them into a viewer's miles. ([#1720](https://github.com/adanalife/tripbot/pull/1720))
+- tripbot and onscreens-server answer 404 to a request for an unknown route whatever its method, instead of a 200 for anything other than GET or POST. ([#1723](https://github.com/adanalife/tripbot/pull/1723))
+- `!state` says it doesn't know which state this is, rather than replying "We're in" with no state, when a clip has no state on record. ([#1724](https://github.com/adanalife/tripbot/pull/1724))
+- A viewer who left chat while a 5-minute miles checkpoint or a moderator's miles correction was being saved could lose those miles from their lifetime total, and a viewer logged out twice at once (a shutdown overlapping the regular chatter check) had their session counted twice on the monthly board. Logging out now takes the viewer's live session first, so neither can happen. ([#1726](https://github.com/adanalife/tripbot/pull/1726))
+- A failed poll of playout no longer counts as a clip change: the current play stays open, no empty video is recorded or announced, and the clip keeps its stopwatch instead of coming back labelled as a resume. ([#1728](https://github.com/adanalife/tripbot/pull/1728))
+- tripbot's HTTP server rejects request bodies over 1 MiB with a 400 instead of reading whatever a caller sends; the largest valid rotator config still fits. ([#1729](https://github.com/adanalife/tripbot/pull/1729))
+- tripbot and onscreens-server re-declare their JetStream streams after every NATS reconnect, retrying while JetStream recovers, so a NATS restart that wipes its storage no longer leaves the console history and overlay state unrecorded until the bot restarts. ([#1730](https://github.com/adanalife/tripbot/pull/1730))
+- A viewer whose session ended without a logout (a crash or restart) no longer has every later session in the audit rollups stretched to the next session's logout: logins and logouts are paired by their session ID, with the old in-order pairing kept only for events recorded before session IDs existed. ([#1732](https://github.com/adanalife/tripbot/pull/1732))
+- A database hiccup while tripbot first looked up the all-time viewer high no longer makes that moment's viewer count the high, which could announce a false viewer record on the next tick. Tripbot retries the lookup on the next tick instead. ([#1734](https://github.com/adanalife/tripbot/pull/1734))
+- tripbot's console API reads the feature-flag client, background-audio store and rotator editor safely while they are still being wired up at boot, instead of racing the boot sequence that installs them. ([#1735](https://github.com/adanalife/tripbot/pull/1735))
+
+### Deploy / Infra
+
+- tripbot and onscreens-server only accept HTTP connections from their own namespace and the monitoring namespace, so nothing else in the shared cluster can reach the unauthenticated API routes that change the live stream. ([#1722](https://github.com/adanalife/tripbot/pull/1722))
+
+### CI / Tooling
+
+- `task changelog:add` takes the entry as a required `MSG="…"` and writes the fragment whole, rather than opening an editor or leaving towncrier's placeholder to fill in. ([#1690](https://github.com/adanalife/tripbot/pull/1690))
+- Release announcements and failure alerts post to Discord again — the notification steps call the webhook with `curl` instead of the unmaintained `action-discord`. ([#1715](https://github.com/adanalife/tripbot/pull/1715))
+
+### Cleanup
+
+- **One place resolves the OBS WebSocket address and password.** The streaming poller connects through the same `Dial` as every other OBS call, so the `OBS_WEBSOCKET_ADDR`/`OBS_WEBSOCKET_PASSWD` defaults live in one spot. No behavior change. ([#1721](https://github.com/adanalife/tripbot/pull/1721))
+- `!time` and `!date` share one implementation; what they say in chat is unchanged. ([#1727](https://github.com/adanalife/tripbot/pull/1727))
+
+## [v5.38.0] — 2026-10-20
+
+### Chatbot
+
+- YouTube chat gets the periodic help message once a day. Other platforms still get it about every three hours. ([#1713](https://github.com/adanalife/tripbot/pull/1713))
+
+### Onscreens
+
+- The default rotator copy asks YouTube viewers to subscribe rather than follow, and drops the "interactive chat is coming to YouTube soon" line. ([#1713](https://github.com/adanalife/tripbot/pull/1713))
+
+### Fixes
+
+- `!time`, `!sunset`, `!daytime` and the location rotator's date, sunset and weather now read a clip's filmed time as the dashcam's own clock in the zone where it was filmed. They were treating that clock as UTC, so every answer was off by the zone offset — a 7:30pm clip in Colorado read as 1:30pm. ([#1710](https://github.com/adanalife/tripbot/pull/1710))
+- Add your info here ([#1714](https://github.com/adanalife/tripbot/pull/1714))
+
+### Deploy / Infra
+
+- Prod YouTube now reads chat: the bot answers commands there and the overlays show command hints instead of promo copy, now that the YouTube Data API quota covers the 2s chat poll. ([#1713](https://github.com/adanalife/tripbot/pull/1713))
+
+### CI / Tooling
+
+- Run the changelog fragment-numbering self-test on every PR, so a break shows up in review rather than on the next release PR. ([#1709](https://github.com/adanalife/tripbot/pull/1709))
+
+## [v5.37.0] — 2026-10-18
+
+### Console / API
+
+- Add your info here ([#1706](https://github.com/adanalife/tripbot/pull/1706))
+- GET /api/footage/dropped lists every season-2 piece auto-trim or a reviewer dropped whole, newest first, with the clip it aired as when a reviewer kept it. ([#1708](https://github.com/adanalife/tripbot/pull/1708))
+
+## [v5.36.0] — 2026-10-17
+
+### Console / API
+
+- `GET /api/sources/{stem}` names the ingested originals either side in film order as `prev` and `next`, and carries each clip's fix and track so the whole original's route draws in one read. ([#1702](https://github.com/adanalife/tripbot/pull/1702))
+- `GET /api/footage/days` lists every filmed day with its clip count, and `GET /api/footage/days/{day}` that day's clips with their fixes and tracks, for the console's footage calendar. The day comes off the slug's camera clock, not the UTC `date_filmed`. ([#1704](https://github.com/adanalife/tripbot/pull/1704))
+- `GET /api/sources/{stem}` carries the source's corpus and its total airings across every platform, and each clip its place and filming time; `GET /api/videos/{id}` and each source clip add `recorded_at_utc`, the dashcam's wall clock read in the time zone at the clip's fix, so the console can show a clip's real UTC time. ([#1705](https://github.com/adanalife/tripbot/pull/1705))
+
+## [v5.35.0] — 2026-10-16
+
+### Console / API
+
+- `GET /api/sources/{stem}` lists the clips ingested from one season-2 original, so the console's pipeline grid can open a source once it lands. ([#1700](https://github.com/adanalife/tripbot/pull/1700))
+
+## [v5.34.0] — 2026-10-15
+
+### Console / API
+
+- Clips can carry the operator's marks on a moment: a star, or a bad GPS point. `/api/videos/{id}` reads them back and `POST /api/videos/{id}/moments` sets them, keyed to the original recording so a re-trim moves no mark. ([#1698](https://github.com/adanalife/tripbot/pull/1698))
+- Add `GET /admin/corpus/stats`: per-corpus clip counts by pipeline stage (rows, reviewed, flagged, trusted track, embedded) for the console pipeline page. ([#1699](https://github.com/adanalife/tripbot/pull/1699))
+
+### Deploy / Infra
+
+- Stage-1 tripbot and onscreens export OpenTelemetry metrics and traces like prod does, so the console's cluster charts and the Fleet view get a stage line to compare against prod. ([#1696](https://github.com/adanalife/tripbot/pull/1696))
+
+## [v5.33.0] — 2026-10-15
+
+### Chatbot
+
+- `!state`, `!daytime` and `!find` only jump to clips someone has reviewed, so footage fresh out of the video pipeline stays off the air until it is watched. ([#1695](https://github.com/adanalife/tripbot/pull/1695))
+
+### Console / API
+
+- `/health/deps` on the Twitch instance reports whether the EventSub session is holding its subscriptions, so the console shows a dropped or wholly denied session as degraded ("eventsub unusable") instead of healthy. ([#1686](https://github.com/adanalife/tripbot/pull/1686))
+- `/api/stats/playback/daily` carries the closed human visits that began each day and their median length, so the console can draw a trend under the stays block. ([#1687](https://github.com/adanalife/tripbot/pull/1687))
+
+### Fixes
+
+- The video API names a clip's previous neighbour and its track, so the console's clip page draws the road in as well as the road out. ([#1691](https://github.com/adanalife/tripbot/pull/1691))
+
+## [v5.32.0] — 2026-10-15
+
+### Chatbot
+
+- Admin chat commands (`!shutdown`, `!skip`, `!jump`, `!audio`, `!timewarp`, `!givemiles`, …) now gate on the platform-reported broadcaster flag, which the gateway sets from the sender's user id, instead of comparing the display name to the channel name. On YouTube, Facebook and TikTok a viewer can pick any display name, so the old compare handed those commands to anyone named after the channel. ([#1679](https://github.com/adanalife/tripbot/pull/1679))
+
+### Console / API
+
+- The insight endpoints take `days=0` for all time: footage and regions can be read over the whole history, not just the last 90 days. ([#1681](https://github.com/adanalife/tripbot/pull/1681))
+- `GET /api/stats/playback/daily` serves the playback counters per day over the window, one row per calendar day, for a trend beside the totals. ([#1682](https://github.com/adanalife/tripbot/pull/1682))
+- The chat log marks a line struck when the platform removes it (a moderator delete, a timeout, a ban), and `/api/chat/history` returns it flagged `deleted`, so the console's `/history` shows it struck the way the live log does instead of pristine. ([#1683](https://github.com/adanalife/tripbot/pull/1683))
+- `/health/deps` on the Twitch instance reports whether the bot is receiving chat, so the console shows a tripbot that is up but out of chat as degraded ("chat unusable") rather than healthy. ([#1685](https://github.com/adanalife/tripbot/pull/1685))
+
+### CI / Tooling
+
+- CI workflows call the org's shared reusable workflows (adanalife/infra) instead of each carrying its own copy. ([#1674](https://github.com/adanalife/tripbot/pull/1674))
+- The per-PR gates run with a read-only token instead of the repository's default one, and the weekly lint sweep keeps ruff's pre-0.16 rule set. ([#1678](https://github.com/adanalife/tripbot/pull/1678))
+
+## [v5.31.0] — 2026-10-13
+
+### Console / API
+
+- The chat history API takes `until=YYYY-MM-DD`, so the console's history page can jump straight to a day. ([#1675](https://github.com/adanalife/tripbot/pull/1675))
+- A clip's record (`/api/videos/{id}`) carries its route and its neighbours' as `track` / `prev_track` / `next_track`, so the console's video page can draw the road instead of one point. ([#1677](https://github.com/adanalife/tripbot/pull/1677))
+
+## [v5.30.0] — 2026-10-13
+
+### Console / API
+
+- Serve each instance's playhead and the clip's GPS track at `/api/map/playhead`, so the console's map pin can follow the road for the whole clip. ([#1670](https://github.com/adanalife/tripbot/pull/1670))
+- Serve one clip's record at `/api/videos/{id}` (file, place, coordinates, recorded-at, neighbours and its airings) for the console's video page. ([#1671](https://github.com/adanalife/tripbot/pull/1671))
+- Accounts can be starred and carry a note (`users.starred`, `users.note`): set through `POST /api/user/{name}/flags`, read on the profile and presence reports, and listed at `/api/users/starred` so the console can pick friends out of its lists. ([#1673](https://github.com/adanalife/tripbot/pull/1673))
+
+### Misc
+
+- The `events` table is append-only at the database: UPDATE, DELETE and TRUNCATE raise, so history that miles and the rollups derive from can only be corrected by inserting an event. ([#1669](https://github.com/adanalife/tripbot/pull/1669))
+
+## [v5.29.0] — 2026-10-13
+
+### Chatbot
+
+- Each chat line on the bus carries the clip on screen when it was said (`video_id`, `video_file`, `video_ts_sec`), for viewer messages and the bot's own sends alike — what lets the console show what a chatter was reacting to. ([#1660](https://github.com/adanalife/tripbot/pull/1660))
+- A permanent chat log: every line seen in chat — viewers' messages and the bot's own sends — lands in `chat_messages` with the clip on screen when it was said, and `GET /api/chat/history` pages it newest-first for the console's history page. ([#1662](https://github.com/adanalife/tripbot/pull/1662))
+
+### CI / Tooling
+
+- The weekly base-image mirror copies `python:3.14-slim` to GHCR, for video-pipeline's Dockerfile. ([#1658](https://github.com/adanalife/tripbot/pull/1658))
+
+## [v5.28.0] — 2026-10-10
+
+### Chatbot
+
+- **Season-2 clips are known to the database before any of them airs.** `videos` gains a `corpus` (`s1`/`s2`/`s2fast`) and a `speed` column; a season-2 piece's name is read in its own shape, so a runtime-created row is dated at the piece's offset into its original rather than at a year in the 2030s; `!jump`/`!goto` and `!daytime` stay inside the corpus on screen; and `!speed` reads driving speed over real time, so a 6x clip reports a sixth of what its frames suggest. ([#1651](https://github.com/adanalife/tripbot/pull/1651))
+- `!find` searches only the trip on screen, and the coordinate backfills walk each trip on its own. Videos are indexed by trip and film date. ([#1655](https://github.com/adanalife/tripbot/pull/1655))
+- `!time` and `!date` answer for the moment on screen rather than the start of the clip, counting a fast clip's seconds at its speed. ([#1657](https://github.com/adanalife/tripbot/pull/1657))
+
+### Onscreens
+
+- onscreens-server's shutdown stops every overlay's background loops, the expiry sweepers and the two corner rotators, instead of leaving them running until the process exits. ([#606](https://github.com/adanalife/tripbot/pull/606))
+
+### Fixes
+
+- Go 1.26.9 and golang.org/x/net 0.60.0 for GO-2026-6612/6613/6617. ([#1656](https://github.com/adanalife/tripbot/pull/1656))
+
+### CI / Tooling
+
+- A migration that takes a number main already holds now fails `migration-order` before merge: the check compares migrations by file name, and every push that adds a migration to main re-runs it on the open PRs that carry one. ([#1642](https://github.com/adanalife/tripbot/pull/1642))
+
+## [v5.27.0] — 2026-10-07
+
+### Onscreens
+
+- **onscreens-server deploys land in the events table.** It has no database, so its rollouts were never recorded; each tripbot instance now reads its own onscreens-server's `/version` every five minutes and records a `deploy` event (component `onscreens-server`) when the version changes. ([#1647](https://github.com/adanalife/tripbot/pull/1647))
+
+### Fixes
+
+- **A broadcaster grant missing a scope now shows.** A subscription Twitch refused with 403 counted as held, so `tripbot_eventsub_subscriptions{result="denied"}` stayed at 0 on a short grant and the partial-grant alert could not fire, while the console auth card read healthy. A 403 now counts as denied, and the broadcaster's auth reason becomes `missing_scope: <scopes>` until a re-consent and a clean subscribe round clear it. ([#1645](https://github.com/adanalife/tripbot/pull/1645))
+- EventSub shutdown no longer logs a spurious `use of closed network connection` warning, and a subscribe round still running when the socket closes finishes before its counts are read. ([#1649](https://github.com/adanalife/tripbot/pull/1649))
+
+### Cleanup
+
+- Folded two more duplicates: the backfill commands share helpers.MilesBetween instead of their own haversine copies, and GET /api/flags and the flags eventbus snapshot share one flag type and converter. ([#1648](https://github.com/adanalife/tripbot/pull/1648))
+
+## [v5.26.0] — 2026-10-06
+
+### Chatbot
+
+- **mathgaming stays off the leaderboards.** The channel owner's personal account is flagged `exclude_from_leaderboard`, like `adanalife_` and `tripbot4000`, so it no longer ranks against viewers on the onscreen and chat boards. ([#1611](https://github.com/adanalife/tripbot/pull/1611))
+- `!lastmonth` (`!lastleaderboard`, `!lastlb`) answers with the month just ended as it finished: the podium for miles, correct guesses and the guessr monthly board in one chat line, with the final miles board on the overlay. Until the rollup tick has frozen the month it says so rather than showing the running boards. ([#1613](https://github.com/adanalife/tripbot/pull/1613))
+- `!givemiles` clamps a clawback at the viewer's lifetime balance, so the lifetime miles total can no longer go below zero, and says so in chat when less came off than asked. ([#1616](https://github.com/adanalife/tripbot/pull/1616))
+- The YouTube stream no longer posts the timed help message in chat. ([#1640](https://github.com/adanalife/tripbot/pull/1640))
+
+### Onscreens
+
+- The rotator `$date` variable reads `September 26, 2018` without the day of the week, so the YouTube overlay's `📅` date line fits the right corner. ([#1614](https://github.com/adanalife/tripbot/pull/1614))
+
+### Fixes
+
+- `backfill-miles-driven` connects with a password that holds a space or quote. ([#1643](https://github.com/adanalife/tripbot/pull/1643))
+
+### Deploy / Infra
+
+- In prod, tripbot and onscreens-server now require their Sentry Secret, so a pod whose Sentry ExternalSecret never synced fails to start instead of running with error reporting silently off. Stage and dev still boot without it. ([#1635](https://github.com/adanalife/tripbot/pull/1635))
+
+### CI / Tooling
+
+- tripbot publishes `pkg/contract/metrics.json`, every Prometheus series name it emits, generated from the instrumentation registry so infra can fail an alert rule that names a metric tripbot no longer emits. ([#1639](https://github.com/adanalife/tripbot/pull/1639))
+
+### Cleanup
+
+- Dropped six duplicated or unreachable bits: a redundant month regex, two copies of existing helpers, an unused find-request envelope, an uncalled chat-mode subject helper, and an unreachable zero guard. ([#1644](https://github.com/adanalife/tripbot/pull/1644))
+
 ## [v5.25.1] — 2026-10-04
 
 ### Fixes

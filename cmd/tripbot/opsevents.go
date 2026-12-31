@@ -2,14 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/database"
 	terrors "github.com/adanalife/tripbot/pkg/errors"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 	"github.com/adanalife/tripbot/pkg/obs/beds"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // This file wires the ops-transition event writers (event-taxonomy ADR: the
@@ -32,6 +37,103 @@ func (t *Tripbot) recordDeploy(ctx context.Context) {
 	case recorded:
 		slog.InfoContext(ctx, "recorded deploy event", "component", "tripbot", "version", t.version)
 	}
+}
+
+// schemaComponent is the deploy-event component a migration is recorded under.
+const schemaComponent = "schema"
+
+// schemaVersionLabel is the version a schema deploy row carries: the migration
+// number, marked when golang-migrate left it dirty.
+func schemaVersionLabel(version int64, dirty bool) string {
+	if dirty {
+		return fmt.Sprintf("%d dirty", version)
+	}
+	return fmt.Sprint(version)
+}
+
+// recordSchemaDeploy lands the migration the database is on as a deploy event
+// for the schema component. golang-migrate keeps only the current version, so
+// the history of when each one arrived has to be written as it happens; the
+// migrate initContainer has already run by the time this process starts, and
+// events.Deploy's dedup makes a boot on an unchanged schema record nothing.
+// Best-effort like recordDeploy.
+func (t *Tripbot) recordSchemaDeploy(ctx context.Context) {
+	version, dirty, err := readSchemaVersion(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "couldn't read the schema version", "err", err)
+		return
+	}
+	label := schemaVersionLabel(version, dirty)
+	recorded, err := events.Deploy(ctx, t.cfg, schemaComponent, label)
+	switch {
+	case errors.Is(err, terrors.ErrReadOnly):
+	case err != nil:
+		slog.ErrorContext(ctx, "error recording deploy event", "err", err, "component", schemaComponent)
+	case recorded:
+		slog.InfoContext(ctx, "recorded deploy event", "component", schemaComponent, "version", label)
+	}
+}
+
+// readSchemaVersion is the seam recordSchemaDeploy reads the database through.
+var readSchemaVersion = database.SchemaVersion
+
+// onscreensDeployInterval paces the read of onscreens-server's version: the
+// most an onscreens rollout's deploy row lags the rollout itself.
+const onscreensDeployInterval = 5 * time.Minute
+
+// onscreensVersionClient reads onscreens-server's /version. The timeout bounds a
+// single read so a hung server can't stall the job past its next tick.
+var onscreensVersionClient = &http.Client{
+	Transport: otelhttp.NewTransport(http.DefaultTransport),
+	Timeout:   5 * time.Second,
+}
+
+// recordOnscreensDeploy lands this platform's onscreens-server deploy event.
+// onscreens-server has no database, so this instance reads its /version and
+// records it; events.Deploy's version dedup makes the repeated read one row
+// per rollout. Best-effort like recordDeploy: an unreachable server or a
+// failed write logs and waits for the next tick.
+func (t *Tripbot) recordOnscreensDeploy(ctx context.Context) {
+	version, err := onscreensVersion(ctx, t.cfg.OnscreensServerHost)
+	if err != nil {
+		slog.WarnContext(ctx, "couldn't read onscreens-server version", "err", err)
+		return
+	}
+	recorded, err := events.Deploy(ctx, t.cfg, "onscreens-server", version)
+	switch {
+	case errors.Is(err, terrors.ErrReadOnly):
+	case err != nil:
+		slog.ErrorContext(ctx, "error recording deploy event", "err", err, "component", "onscreens-server")
+	case recorded:
+		slog.InfoContext(ctx, "recorded deploy event", "component", "onscreens-server", "version", version)
+	}
+}
+
+// onscreensVersion returns the build tag onscreens-server at host reports on
+// /version.
+func onscreensVersion(ctx context.Context, host string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+"/version", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := onscreensVersionClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("onscreens-server /version: %s", resp.Status)
+	}
+	var v struct {
+		Tag string `json:"tag"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+		return "", fmt.Errorf("onscreens-server /version: %w", err)
+	}
+	if v.Tag == "" {
+		return "", errors.New("onscreens-server /version: empty tag")
+	}
+	return v.Tag, nil
 }
 
 // watchdogRestartHook adapts events.WatchdogRestart to the watchdog's
@@ -90,7 +192,7 @@ func (t *Tripbot) trackChangeHook() func(context.Context, beds.Transition) {
 		defer cancel()
 		err := events.TrackChange(ctx, t.cfg, events.TrackChangeMeta{
 			From: string(tr.From), To: string(tr.To), Cause: tr.Cause,
-			Station: tr.Station, Album: tr.Album, Voicing: tr.Voicing,
+			Station: tr.Station, Voicing: tr.Voicing,
 		})
 		if err != nil && !errors.Is(err, terrors.ErrReadOnly) {
 			slog.ErrorContext(ctx, "error recording track change event", "from", tr.From, "to", tr.To, "err", err)

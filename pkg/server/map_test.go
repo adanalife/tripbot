@@ -48,7 +48,7 @@ func trusted(pts [][2]float64) []video.RoutePoint {
 func resetCorpusCache() {
 	corpusCache.Lock()
 	defer corpusCache.Unlock()
-	corpusCache.body, corpusCache.builtAt = nil, time.Time{}
+	corpusCache.body, corpusCache.trimmed, corpusCache.builtAt = nil, nil, time.Time{}
 }
 
 func TestMapCorpusHandler(t *testing.T) {
@@ -75,9 +75,9 @@ func TestMapCorpusHandler(t *testing.T) {
 	}
 }
 
-// A bridged stretch has to arrive as its own segment, or the map cannot colour
-// it: a Leaflet polyline is one colour, so the split is what carries the band.
-// The boundary point belongs to both, so the two colours meet rather than
+// A bridged stretch has to arrive as its own segment, or the map cannot color
+// it: a Leaflet polyline is one color, so the split is what carries the band.
+// The boundary point belongs to both, so the two colors meet rather than
 // leaving a hole in a line the van never stopped driving.
 func TestSplitOnGaps_SplitsWhereTheBandChanges(t *testing.T) {
 	pts := []video.RoutePoint{
@@ -104,6 +104,74 @@ func TestSplitOnGaps_SplitsWhereTheBandChanges(t *testing.T) {
 	}
 	if segs[1].Points[len(segs[1].Points)-1] != segs[2].Points[0] {
 		t.Errorf("segments 1 and 2 do not meet: %v vs %v", segs[1].Points, segs[2].Points)
+	}
+}
+
+// Trimmed footage stays out of the default route, which is the same line it
+// was without it, and ?trimmed=1 serves only those stretches — each one
+// carrying the aired point it meets, so the map draws it touching the route.
+func TestMapCorpusHandler_TrimmedIsItsOwnAsk(t *testing.T) {
+	withRoutePoints(t, []video.RoutePoint{
+		{Lat: 41.50, Lng: -110.20, Band: video.BandTrimmed, Season: video.CorpusS2},
+		{Lat: 41.51, Lng: -110.21, Band: video.BandTrusted, Season: video.CorpusS2},
+		{Lat: 41.52, Lng: -110.22, Band: video.BandTrusted, Season: video.CorpusS2},
+		{Lat: 41.53, Lng: -110.23, Band: video.BandTrimmed, Season: video.CorpusS2},
+	})
+	get := func(url string) []routeSegment {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mapCorpusHandler(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		var got []routeSegment
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s: body not valid JSON: %v\n%s", url, err, rec.Body.String())
+		}
+		return got
+	}
+
+	route := get("/admin/map/corpus")
+	if want := [][2]float64{{41.51, -110.21}, {41.52, -110.22}}; len(route) != 1 ||
+		route[0].Band != video.BandTrusted || !reflect.DeepEqual(route[0].Points, want) {
+		t.Errorf("route = %v, want one trusted segment of the two aired points", route)
+	}
+
+	trims := get("/admin/map/corpus?trimmed=1")
+	want := []routeSegment{
+		{Band: video.BandTrimmed, Season: video.CorpusS2, Points: [][2]float64{{41.50, -110.20}, {41.51, -110.21}}},
+		{Band: video.BandTrimmed, Season: video.CorpusS2, Points: [][2]float64{{41.53, -110.23}}},
+	}
+	if !reflect.DeepEqual(trims, want) {
+		t.Errorf("trims = %v, want %v", trims, want)
+	}
+}
+
+// A corpus with nothing trimmed answers the trimmed ask with an empty array,
+// not null.
+func TestMapCorpusHandler_NothingTrimmedIsAnEmptyArray(t *testing.T) {
+	withCorpusRoute(t, [][2]float64{{41.5, -110.2}, {41.6, -110.3}})
+	rec := httptest.NewRecorder()
+	mapCorpusHandler(rec, httptest.NewRequest(http.MethodGet, "/admin/map/corpus?trimmed=1", nil))
+	if body := rec.Body.String(); body != "[]" {
+		t.Errorf("body = %q, want []", body)
+	}
+}
+
+// The seasons are separate trips: where one ends and the next begins is a new
+// segment carrying its own season, with no shared point bridging the two.
+func TestSplitOnGaps_SplitsWhereTheSeasonChanges(t *testing.T) {
+	pts := []video.RoutePoint{
+		{Lat: 41.50, Lng: -110.20, Band: video.BandTrusted, Season: video.CorpusS1},
+		{Lat: 41.51, Lng: -110.21, Band: video.BandTrusted, Season: video.CorpusS1},
+		{Lat: 41.52, Lng: -110.22, Band: video.BandTrusted, Season: video.CorpusS2},
+	}
+	segs := splitOnGaps(pts, maxRouteGapMiles)
+	if len(segs) != 2 {
+		t.Fatalf("got %d segments, want 2: %v", len(segs), segs)
+	}
+	if segs[0].Season != video.CorpusS1 || segs[1].Season != video.CorpusS2 {
+		t.Errorf("seasons = %q,%q, want s1,s2", segs[0].Season, segs[1].Season)
+	}
+	if len(segs[0].Points) != 2 || len(segs[1].Points) != 1 {
+		t.Errorf("segment sizes = %d,%d, want 2,1", len(segs[0].Points), len(segs[1].Points))
 	}
 }
 
@@ -176,6 +244,33 @@ func TestMapCorpusHandler_CachesTheBuiltRoute(t *testing.T) {
 	}
 }
 
+// The hourly rebuild failing must not blank a route the map already had.
+func TestMapCorpusHandler_AFailedRefreshServesThePreviousRoute(t *testing.T) {
+	pts := trusted([][2]float64{{41.5, -110.2}, {41.6, -110.3}})
+	saved := corpusRoute
+	t.Cleanup(func() { corpusRoute = saved; resetCorpusCache() })
+	corpusRoute = func(context.Context) []video.RoutePoint { return pts }
+	resetCorpusCache()
+
+	get := func() string {
+		rec := httptest.NewRecorder()
+		mapCorpusHandler(rec, httptest.NewRequest(http.MethodGet, "/admin/map/corpus", nil))
+		return rec.Body.String()
+	}
+	built := get()
+	if !strings.Contains(built, "41.5") {
+		t.Fatalf("body = %s, want the built route", built)
+	}
+
+	pts = nil
+	corpusCache.Lock()
+	corpusCache.builtAt = time.Now().Add(-2 * corpusTTL)
+	corpusCache.Unlock()
+	if got := get(); got != built {
+		t.Errorf("body after a failed refresh = %s, want the previous route %s", got, built)
+	}
+}
+
 // A failed read must not be cached, or one DB blip pins an empty overlay for
 // the whole TTL.
 func TestMapCorpusHandler_EmptyRouteIsNotCached(t *testing.T) {
@@ -194,6 +289,9 @@ func TestMapCorpusHandler_EmptyRouteIsNotCached(t *testing.T) {
 	}
 	if body := rec.Body.String(); body != "[]" {
 		t.Errorf("body = %q, want [] for an unavailable route", body)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store so the browser asks again", cc)
 	}
 }
 
@@ -345,5 +443,84 @@ func TestMapRecentHandlerServesEmptyObjectWithNoPlays(t *testing.T) {
 	}
 	if got := strings.TrimSpace(rec.Body.String()); got != "{}" {
 		t.Errorf("body = %q, want %q", got, "{}")
+	}
+}
+
+// Each corpus is counted on its own, with every counter a filter over the
+// same rows: a parked season-2 clip lands under s2, not in s1's total.
+func TestCorpusStatsHandler(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	zeros := "[" + strings.TrimSuffix(strings.Repeat("0,", 1152), ",") + "]"
+	for _, q := range []string{
+		`INSERT INTO videos (id, slug, corpus, reviewed_at, flagged, coord_confidence) VALUES
+		 (1, '2018_0514_224501_001', 's1', now(), false, 0.95),
+		 (2, '2018_0514_224801_002', 's1', now(), true, 0.5),
+		 (3, '2026_0101_120000_003', 's2', NULL, false, NULL),
+		 (4, '2026_0101_120300_004', 's2', now(), false, 0.8)`,
+		`INSERT INTO frame_embeddings (video_id, ts_sec, source_ts_sec, embedding, model) VALUES
+		 (1, 0, 0, '` + zeros + `', 'test'), (1, 1, 1, '` + zeros + `', 'test'), (4, 0, 0, '` + zeros + `', 'test')`,
+	} {
+		if err := db.WithContext(ctx).Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := insightsGET(t, "/admin/corpus/stats", corpusStatsHandler)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got corpusStatsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []video.CorpusStat{
+		{Corpus: "s1", Rows: 2, Reviewed: 2, Flagged: 1, Tracked: 1, Embedded: 1},
+		{Corpus: "s2", Rows: 2, Reviewed: 1, Flagged: 0, Tracked: 1, Embedded: 1},
+	}
+	if !reflect.DeepEqual(got.Corpora, want) {
+		t.Errorf("got  %+v\nwant %+v", got.Corpora, want)
+	}
+}
+
+// An empty table is {"corpora":[]}, never null — the console iterates it.
+func TestCorpusStatsHandler_EmptyDataShape(t *testing.T) {
+	testdb.New(t)
+	rec := insightsGET(t, "/admin/corpus/stats", corpusStatsHandler)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"corpora":[]}` {
+		t.Errorf("status = %d, body = %s, want 200 {\"corpora\":[]}", rec.Code, rec.Body.String())
+	}
+}
+
+// A caller that hangs up mid-read must not take the build with it: the read
+// goes on, and the next ask is served from the cache instead of starting over.
+func TestMapCorpusHandler_ABuildOutlivesTheAskThatStartedIt(t *testing.T) {
+	reads := 0
+	saved := corpusRoute
+	t.Cleanup(func() { corpusRoute = saved; resetCorpusCache() })
+	corpusRoute = func(ctx context.Context) []video.RoutePoint {
+		reads++
+		if ctx.Err() != nil {
+			return nil // what CorpusRoute returns for a canceled query
+		}
+		if _, bounded := ctx.Deadline(); !bounded {
+			t.Error("the build's read has no deadline")
+		}
+		return trusted([][2]float64{{41.5, -110.2}, {41.6, -110.3}})
+	}
+	resetCorpusCache()
+
+	gone, hangUp := context.WithCancel(context.Background())
+	hangUp()
+	req := httptest.NewRequest(http.MethodGet, "/admin/map/corpus", nil).WithContext(gone)
+	mapCorpusHandler(httptest.NewRecorder(), req)
+
+	rec := httptest.NewRecorder()
+	mapCorpusHandler(rec, httptest.NewRequest(http.MethodGet, "/admin/map/corpus", nil))
+	if reads != 1 {
+		t.Errorf("corpus read %d times, want 1: the hung-up ask's build should have been kept", reads)
+	}
+	if rec.Body.String() == "[]" {
+		t.Error("the ask after a hung-up one got an empty route")
 	}
 }

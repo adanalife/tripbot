@@ -73,6 +73,40 @@ func TimewarpHideSubject(env, platform string) string {
 func GPSShowSubject(env, platform string) string { return subject(env, platform, "gps", "show") }
 func GPSHideSubject(env, platform string) string { return subject(env, platform, "gps", "hide") }
 
+// ReplyShowSubject carries a command's answer to the platform's onscreens-server
+// for the reply overlay — the route a reply takes on a platform whose chat the
+// bot can read but not post to. There is no hide: the server times each reply
+// out itself.
+func ReplyShowSubject(env, platform string) string { return subject(env, platform, "reply", "show") }
+
+// MinimapShowSubject and MinimapHideSubject turn the minimap overlay on and off
+// for one platform. They flip a switch rather than paint anything: the map
+// itself is drawn from the location feed.
+func MinimapShowSubject(env, platform string) string {
+	return subject(env, platform, "minimap", "show")
+}
+func MinimapHideSubject(env, platform string) string {
+	return subject(env, platform, "minimap", "hide")
+}
+
+// GaugeShowSubject sets the gas gauge's level and shows it; GaugeHideSubject
+// takes it off screen.
+func GaugeShowSubject(env, platform string) string { return subject(env, platform, "gauge", "show") }
+func GaugeHideSubject(env, platform string) string { return subject(env, platform, "gauge", "hide") }
+
+// StateflagShowSubject puts a state's flag on screen for a turn (!state, a
+// solved !guess). The payload names the state, because the publisher knows
+// which one it just revealed and the playhead may have moved on since.
+func StateflagShowSubject(env, platform string) string {
+	return subject(env, platform, "stateflag", "show")
+}
+
+// WeatherShowSubject puts the weather overlay up for a turn out of schedule
+// (!weather). It carries no data: the overlay draws from the location feed.
+func WeatherShowSubject(env, platform string) string {
+	return subject(env, platform, "weather", "show")
+}
+
 // LocationUpdateSubject carries the currently-playing clip's location + date
 // from tripbot to onscreens-server, which caches it and feeds it into the
 // rotators. On a bot-less YouTube stream the rotators surface this in place of
@@ -81,4 +115,11 @@ func GPSHideSubject(env, platform string) string { return subject(env, platform,
 // overlay show/hide commands, this is a periodic data feed, not a one-shot.
 func LocationUpdateSubject(env, platform string) string {
 	return subject(env, platform, "location", "update")
+}
+
+// RotatorVarSubject carries one named rotator $variable value that doesn't come
+// off the playing clip (see RotatorVar). A periodic data feed like
+// location.update, not a one-shot command.
+func RotatorVarSubject(env, platform string) string {
+	return subject(env, platform, "rotator", "var")
 }

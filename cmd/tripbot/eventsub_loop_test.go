@@ -80,7 +80,7 @@ func TestRunEventSubLoop_RetriesAfterTokenRejection(t *testing.T) {
 	}
 }
 
-// A cancelled context is a shutdown, not a failure: the loop returns without
+// A canceled context is a shutdown, not a failure: the loop returns without
 // scheduling another dial.
 func TestRunEventSubLoop_StopsOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -93,7 +93,7 @@ func TestRunEventSubLoop_StopsOnContextCancel(t *testing.T) {
 	}, time.Hour, time.Hour)
 
 	if attempts != 0 {
-		t.Errorf("attempts = %d, want 0 — an already-cancelled context must not dial", attempts)
+		t.Errorf("attempts = %d, want 0 — an already-canceled context must not dial", attempts)
 	}
 }
 

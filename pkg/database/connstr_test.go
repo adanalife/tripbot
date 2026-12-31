@@ -58,3 +58,17 @@ func TestConnStrEscapesCredentials(t *testing.T) {
 		t.Errorf("query = %v", q)
 	}
 }
+
+// An unbounded pool lets one busy process take every connection the shared
+// Postgres has. Runs without a database: sql.Open dials nothing.
+func TestTunePoolBoundsOpenConnections(t *testing.T) {
+	db, err := sql.Open("postgres", "postgres://x@127.0.0.1:1/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	tunePool(db)
+	if got := db.Stats().MaxOpenConnections; got != maxOpenConns {
+		t.Errorf("MaxOpenConnections = %d, want %d", got, maxOpenConns)
+	}
+}

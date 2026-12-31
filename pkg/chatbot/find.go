@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/adanalife/tripbot/pkg/database"
+	terrors "github.com/adanalife/tripbot/pkg/errors"
 	"github.com/adanalife/tripbot/pkg/helpers"
 	"github.com/adanalife/tripbot/pkg/natsclient"
 	"github.com/adanalife/tripbot/pkg/users"
@@ -22,9 +23,15 @@ import (
 // *distances* run high — the ceiling is calibrated against real corpus scores,
 // not the intuitive "close to 0" range.
 const (
-	// findEmbedTimeout bounds the NATS request to the embed responder. A cold
-	// responder embeds a query in well under a second; the headroom is slack.
-	findEmbedTimeout = 10 * time.Second
+	// findEmbedTimeout bounds the NATS request to the embed responder. A warm
+	// responder embeds a query in about 2 s and a cold one in a little over 3;
+	// the request runs inside the serial chat loop, so the bound is also how
+	// long a stuck responder can stall every other command.
+	findEmbedTimeout = 5 * time.Second
+	// findCooldown is the shortest gap between two !find searches,
+	// channel-wide. A hit also warps, but a miss doesn't, and each search
+	// holds the chat loop for the couple of seconds its embed takes.
+	findCooldown = 5 * time.Second
 	// findCandidatePool is how many nearest frames the pgvector search returns.
 	// !find jumps to a random distinct moment among them (below the ceiling)
 	// rather than always the single closest, so repeated !find <thing> tours
@@ -40,9 +47,15 @@ const (
 	findRandomizeTopN = 10
 	// findMaxDistance is the cosine-distance ceiling for "close enough to jump".
 	// pgvector's <=> is (1 - cosine_similarity). Above this we treat the query
-	// as a miss rather than yanking the stream to a bad match. Calibrated on the
-	// stage corpus: a real match ("rain") tops out around 0.887, a nonsense
-	// query around 0.977, so 0.93 splits the two.
+	// as a miss rather than yanking the stream to a bad match. The gap is narrow
+	// and the ceiling sits in the middle of it: on video-pipeline's find-eval set
+	// against the stage corpus (327k SigLIP2 frames), real queries' best hit
+	// ranges 0.818-0.919 (0.929 for a facet-filtered one like "sunset in nevada",
+	// whose candidate pool is smaller) while nonsense queries bottom out at 0.941
+	// ("a close-up portrait of a smiling face"); the easy nonsense sits near
+	// 0.98. Loosening past 0.94 admits garbage, tightening under 0.92 drops real
+	// matches, and the scale is a property of the checkpoint: re-run find-eval
+	// before changing either the model or this number.
 	findMaxDistance = 0.93
 	// findJumpLeadInSec lands the playhead this many seconds BEFORE the matched
 	// frame, so the moment is still upcoming when playback resumes (we don't
@@ -50,6 +63,13 @@ const (
 	// out in view after the warp overlay clears rather than being hidden by it.
 	// The playout client clamps a resulting negative timestamp to start-of-clip.
 	findJumpLeadInSec = 12.0
+	// similarMaxDistance caps how far a frame may sit from the one on screen to
+	// count as a look-alike for !similar. Image-to-image distances run far lower
+	// than the text-to-image ones findMaxDistance guards: on the stage corpus a
+	// frame's nearest neighbour from another day lands at 0.04-0.10, against
+	// 0.03-0.04 for the adjacent frame of its own clip, so 0.15 only trips when
+	// the corpus holds nothing of the kind (a sparse embed pass, a one-off scene).
+	similarMaxDistance = 0.15
 )
 
 // findEmbedRequest / findEmbedResponse are the NATS request/reply wire format
@@ -98,10 +118,16 @@ type SearchHit struct {
 // fake; production uses realSearch, which requests a query embedding from the
 // video-pipeline responder over NATS and runs the pgvector cosine search.
 type Search interface {
-	// Find returns the closest frames to query (nearest first), or an empty
-	// slice when nothing matches / the corpus isn't embedded. A non-nil error
-	// means the search itself couldn't run (responder down, NATS off, DB error).
+	// Find returns the closest frames to query (nearest first) among the
+	// clips in the live corpora, or an empty slice when nothing matches / the
+	// corpora aren't embedded. A non-nil error means the search itself
+	// couldn't run (responder down, NATS off, DB error).
 	Find(ctx context.Context, query string) ([]SearchHit, error)
+	// Similar returns the frames closest to the one tsSec into slug, nearest
+	// first, among clips in the live corpora filmed on a different day than
+	// slug: the "seen this before?" lookup behind !similar. An empty slice
+	// when slug has no embedded frame; errors as Find.
+	Similar(ctx context.Context, slug string, tsSec float64) ([]SearchHit, error)
 }
 
 // errSearchUnavailable is returned when NATS isn't connected, so the embed
@@ -110,11 +136,12 @@ type Search interface {
 var errSearchUnavailable = errors.New("search unavailable: NATS not connected")
 
 // realSearch is the production Search adapter. Beyond the env its NATS
-// subjects are namespaced by, it holds no state: the embed request goes
-// through the pkg/natsclient singleton (like realNATS) and the pgvector
-// query through the process-wide DB (like realSessions).
+// subjects are namespaced by and the live corpora it searches, it holds no
+// state: the embed request goes through the pkg/natsclient singleton and the
+// pgvector query through the process-wide DB (like realSessions).
 type realSearch struct {
-	env string
+	env     string
+	corpora []string
 }
 
 func (s realSearch) Find(ctx context.Context, query string) ([]SearchHit, error) {
@@ -122,7 +149,11 @@ func (s realSearch) Find(ctx context.Context, query string) ([]SearchHit, error)
 	if err != nil {
 		return nil, err
 	}
-	return searchFrameEmbeddings(ctx, database.GormDB(), resp.Vector, resp.Model, resp.States, resp.Months, findCandidatePool)
+	return searchFrameEmbeddings(ctx, database.GormDB(), resp.Vector, resp.Model, s.corpora, resp.States, resp.Months, findCandidatePool)
+}
+
+func (s realSearch) Similar(ctx context.Context, slug string, tsSec float64) ([]SearchHit, error) {
+	return similarFrameEmbeddings(ctx, database.GormDB(), slug, tsSec, s.corpora, findCandidatePool)
 }
 
 // requestEmbedding asks the video-pipeline responder to embed query, returning
@@ -155,10 +186,11 @@ func requestEmbedding(_ context.Context, env, query string) (findEmbedResponse, 
 }
 
 // searchFrameEmbeddings runs the pgvector cosine search: the nearest frames to
-// vec, filtered to the responder's model and any parsed state/month facets.
+// vec, filtered to the responder's model, the live corpora's clips, and any
+// parsed state/month facets.
 // Ports video-pipeline's search.py SQL to Go (tripbot owns the DB). Exported-ish
 // as a standalone func so it's sqlmock-testable without NATS or a real model.
-func searchFrameEmbeddings(ctx context.Context, db *gorm.DB, vec []float32, model string, states []string, months []int, limit int) ([]SearchHit, error) {
+func searchFrameEmbeddings(ctx context.Context, db *gorm.DB, vec []float32, model string, corpora []string, states []string, months []int, limit int) ([]SearchHit, error) {
 	if len(vec) == 0 {
 		return nil, errors.New("empty query vector")
 	}
@@ -171,8 +203,9 @@ func searchFrameEmbeddings(ctx context.Context, db *gorm.DB, vec []float32, mode
        fe.embedding <=> ?::vector AS distance
 FROM frame_embeddings fe
 JOIN videos v ON v.id = fe.video_id
-WHERE fe.model = ?`
-	args := []any{lit, model}
+WHERE fe.model = ?
+  AND v.corpus IN ?`
+	args := []any{lit, model, corpora}
 
 	if len(states) > 0 {
 		lower := make([]string, len(states))
@@ -246,11 +279,28 @@ func pickFindHit(hits []SearchHit) SearchHit {
 	return moments[findRandIntn(len(moments))]
 }
 
+// findAllowed reports whether a !find search may run at now, channel-wide,
+// and if so records it.
+func (a *App) findAllowed(now time.Time) bool {
+	a.lastFindMu.Lock()
+	defer a.lastFindMu.Unlock()
+	if !a.lastFind.IsZero() && now.Sub(a.lastFind) < findCooldown {
+		return false
+	}
+	a.lastFind = now
+	return true
+}
+
 // findCmd implements !find: visual search over the dashcam corpus, jumping the
 // stream to the closest matching moment. Shares the playback-jump rate-limiter
 // with !timewarp / !jump so the playhead can't be yanked too often.
 func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	slog.InfoContext(ctx, "ran !find", "username", user.Username)
+
+	if !user.Broadcaster && a.emergency(ctx, findOffFlagKey) {
+		a.Reply(ctx, "Find is switched off right now, sorry!")
+		return
+	}
 
 	// Playout playback isn't wired up on the dev Mac (same guard as !jump).
 	if runningOnDarwin() {
@@ -259,11 +309,8 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 	}
 
 	// rate-limit non-admins, shared with the other playback jumps.
-	if !a.Cfg.UserIsAdmin(user.Username) {
-		if time.Since(lastTimewarpTime) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	if len(params) == 0 {
@@ -280,14 +327,28 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
+	// Every search, hit or miss, spends the channel's find budget.
+	if !user.Broadcaster && !a.findAllowed(time.Now()) {
+		a.Reply(ctx, "One search at a time! Try again in a few seconds.")
+		return
+	}
+
 	// Acknowledge immediately — the embed + pgvector search can take several
 	// seconds, and without a reply the command looks dead. Remove once the
 	// search is consistently fast.
 	a.Reply(ctx, fmt.Sprintf("@%s 👀", user.Username))
 
+	// The search runs off the chat loop, which handles one message at a time:
+	// held here, every message behind this one would wait out the embed.
+	a.finds.Go(func() { a.searchAndJump(ctx, user.Username, query) })
+}
+
+// searchAndJump is the slow half of !find: the search, then the verdict in
+// chat and the jump.
+func (a *App) searchAndJump(ctx context.Context, username, query string) {
 	hit, err := a.findHit(ctx, query)
 	if errors.Is(err, errFindMiss) {
-		a.Reply(ctx, fmt.Sprintf("Couldn't find anything like %q 😔", query))
+		a.Reply(ctx, "Couldn't find anything like that 😔")
 		return
 	}
 	if err != nil {
@@ -295,10 +356,12 @@ func (a *App) findCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 
-	// Don't name the state — a viewer can still guess where this is.
-	a.Reply(ctx, fmt.Sprintf("Found %q! Jumping there...", query))
+	// Don't name the state — a viewer can still guess where this is. Nor the
+	// query: a reply carrying viewer text lets anyone put words in the bot's
+	// mouth, on the broadcast itself on TikTok and Instagram.
+	a.Reply(ctx, "Found it! Jumping there...")
 
-	if err := a.jumpToHit(ctx, user.Username, hit); err != nil {
+	if err := a.jumpToHit(ctx, username, hit); err != nil {
 		a.Reply(ctx, "Found it, but couldn't jump there — sorry!")
 	}
 }
@@ -310,6 +373,8 @@ var errFindMiss = errors.New("no close enough match")
 // errFindMiss when the search ran and nothing cleared findMaxDistance; any
 // other error means the search itself couldn't run.
 func (a *App) findHit(ctx context.Context, query string) (SearchHit, error) {
+	// The search stays in the live corpora: a parked clip's frames are
+	// embedded too, and playout refuses a jump into one.
 	hits, err := a.Search.Find(ctx, query)
 	if err != nil {
 		slog.ErrorContext(ctx, "find search failed", "err", err, "query", query)
@@ -334,14 +399,15 @@ func (a *App) jumpToHit(ctx context.Context, username string, hit SearchHit) err
 	}
 
 	a.Video.GetCurrentlyPlaying(ctx)
-	lastTimewarpTime = time.Now()
+	setLastTimewarpTime(time.Now())
 	return nil
 }
 
 // Find is !find for an operator: the same search and jump with nothing said in
 // chat, answering with a verdict worth reading back instead. Unlike the chat
 // command it skips the rate limit (operators are admins) and names the state,
-// which only viewers playing along need kept from them.
+// which only viewers playing along need kept from them. A state's full name is
+// the state, as it is for the chat command.
 func (a *App) Find(ctx context.Context, query string) (ok bool, detail string) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -349,6 +415,9 @@ func (a *App) Find(ctx context.Context, query string) (ok bool, detail string) {
 	}
 	if runningOnDarwin() {
 		return false, "Find isn't available on this machine."
+	}
+	if helpers.StateToStateAbbrev(query) != "" {
+		return a.jumpToState(ctx, query)
 	}
 	hit, err := a.findHit(ctx, query)
 	if errors.Is(err, errFindMiss) {
@@ -365,4 +434,115 @@ func (a *App) Find(ctx context.Context, query string) (ok bool, detail string) {
 		return false, fmt.Sprintf("Found %s%s, but couldn't jump there.", query, where)
 	}
 	return true, fmt.Sprintf("Found %s%s. Jumping there.", query, where)
+}
+
+// jumpToState is !jump for an operator: a random clip from the named state,
+// with nothing said in chat and a verdict worth reading back.
+func (a *App) jumpToState(ctx context.Context, name string) (ok bool, detail string) {
+	state := helpers.NormalizeStateInput(name)
+	title := helpers.TitlecaseState(state)
+	vid, err := a.Video.FindRandomByState(ctx, state)
+	if errors.Is(err, terrors.ErrNoFootageForState) {
+		return false, fmt.Sprintf("No footage for %s yet.", title)
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "error from finding random video for state", "err", err)
+		return false, fmt.Sprintf("Couldn't look up footage for %s.", title)
+	}
+	if err := a.Playout.PlayFileInPlaylist(ctx, vid.File()); err != nil {
+		slog.ErrorContext(ctx, "error from Playout client", "err", err)
+		return false, fmt.Sprintf("Found footage for %s, but couldn't jump there.", title)
+	}
+	a.Video.GetCurrentlyPlaying(ctx)
+	setLastTimewarpTime(time.Now())
+	return true, fmt.Sprintf("Jumping to %s.", title)
+}
+
+// similarFrameEmbeddings is !similar's search: the embedded frame nearest to
+// tsSec in slug is the query vector, and the ranking runs over frames of other
+// clips in the live corpora filmed on a different day. Another *day* rather than another
+// clip because the nearest frame in another clip is nearly always the next
+// file of the same drive, which nobody would call "seen this before". Two
+// statements rather than a subquery so ORDER BY sees a literal vector and the
+// HNSW index applies. A slug with no embedded frame (or no date) still gets an
+// answer: no anchor returns no hits, no date relaxes the filter to other clips.
+func similarFrameEmbeddings(ctx context.Context, db *gorm.DB, slug string, tsSec float64, corpora []string, limit int) ([]SearchHit, error) {
+	var anchor struct {
+		Embedding string
+		Model     string
+		Day       *string
+	}
+	anchorSQL := `SELECT fe.embedding::text AS embedding, fe.model AS model, v.date_filmed::date::text AS day
+FROM frame_embeddings fe
+JOIN videos v ON v.id = fe.video_id
+WHERE v.slug = ?
+ORDER BY abs(fe.ts_sec - ?)
+LIMIT 1`
+	res := db.WithContext(ctx).Raw(anchorSQL, slug, tsSec).Scan(&anchor)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 || anchor.Embedding == "" {
+		return nil, nil
+	}
+
+	sql := `SELECT v.slug AS slug, fe.ts_sec AS ts_sec, v.state AS state,
+       fe.embedding <=> ?::vector AS distance
+FROM frame_embeddings fe
+JOIN videos v ON v.id = fe.video_id
+WHERE fe.model = ?
+  AND v.corpus IN ?
+  AND v.slug <> ?`
+	args := []any{anchor.Embedding, anchor.Model, corpora, slug}
+	if anchor.Day != nil {
+		sql += "\n  AND (v.date_filmed IS NULL OR v.date_filmed::date <> ?::date)"
+		args = append(args, *anchor.Day)
+	}
+	sql += "\nORDER BY fe.embedding <=> ?::vector\nLIMIT ?"
+	args = append(args, anchor.Embedding, limit)
+
+	var hits []SearchHit
+	if err := db.WithContext(ctx).Raw(sql, args...).Scan(&hits).Error; err != nil {
+		return nil, err
+	}
+	return hits, nil
+}
+
+// similarCmd implements !similar, "seen this before?": jump to a moment from
+// another day that looks like the one on screen. The query is the frame on
+// screen's own embedding, so there is no responder hop; the jump path and the
+// playback rate-limiter are !find's.
+func (a *App) similarCmd(ctx context.Context, user *users.User, _ []string) {
+	slog.InfoContext(ctx, "ran !similar", "username", user.Username)
+
+	if runningOnDarwin() {
+		a.Reply(ctx, "Sorry, similar isn't available right now")
+		return
+	}
+	if a.warpCoolingDown(ctx, user) {
+		return
+	}
+
+	vid, elapsed := a.Video.Playhead(ctx)
+	if vid.Slug == "" {
+		a.Reply(ctx, "Nothing's on screen to match yet")
+		return
+	}
+	hits, err := a.Search.Similar(ctx, vid.Slug, elapsed.Seconds())
+	if err != nil {
+		slog.ErrorContext(ctx, "similar search failed", "err", err, "slug", vid.Slug)
+		a.Reply(ctx, "Search isn't available right now, sorry!")
+		return
+	}
+	if len(hits) == 0 || hits[0].Distance > similarMaxDistance {
+		a.Reply(ctx, "Nothing else looks quite like this — first time here! 🗺️")
+		return
+	}
+
+	// Don't name the state or the day — a viewer can still guess where this is.
+	a.Reply(ctx, "Seen this before? 🤔 Jumping to a look-alike from another day...")
+
+	if err := a.jumpToHit(ctx, user.Username, pickFindHit(hits)); err != nil {
+		a.Reply(ctx, "Found one, but couldn't jump there — sorry!")
+	}
 }

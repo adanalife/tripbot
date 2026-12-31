@@ -19,12 +19,14 @@ import (
 // with no other symptom than a feature quietly running where it can't work.
 
 // neutralJobs run on every instance regardless of platform: each one plays
-// video, posts the periodic chatter, and republishes the rotators' clip feed.
+// video, posts the periodic chatter, republishes the rotators' clip feed, and
+// records its own onscreens-server's deploys.
 var neutralJobs = []string{
 	"video.GetCurrentlyPlaying",
 	"video.TrackState",
 	"chatbot.Chatter",
 	"video.LocationFeed",
+	"events.OnscreensDeploy",
 }
 
 // twitchOnlyJobs each need something only Twitch has. Session and presence
@@ -40,9 +42,11 @@ var twitchOnlyJobs = []string{
 	"users.UpdateLeaderboard",
 	"rollups.Reconcile",
 	"chatbot.ShowRotatingLeaderboard",
+	"chatbot.PublishMilesLeader",
 	"users.PrintCurrentSession",
 	"twitch.GetSubscribers",
 	"twitch.GetFollowerCount",
+	"twitch.FollowerDiff",
 	"twitch.ReloadTokens",
 	"twitch.EmitAuthStatus",
 }
@@ -52,8 +56,14 @@ var twitchOnlyJobs = []string{
 // regardless of whether inbound chat is enabled.
 const (
 	youtubeDiscoveryJob  = "youtube.BroadcastDiscovery"
+	youtubeFollowerDiff  = "youtube.FollowerDiff"
 	facebookDiscoveryJob = "facebook.BroadcastDiscovery"
 )
+
+// offTwitchJobs is what every non-Twitch instance runs: the neutral set plus
+// the audience sample, which stands in for the session tick's viewer reading
+// on an instance that tracks no chatters.
+var offTwitchJobs = append(slices.Clone(neutralJobs), "users.SampleAudience")
 
 // leaderboardJobs are the two jobs that put miles/guess leaderboards on screen:
 // the periodic overlay rotation, and the rebuild that keeps the lifetime board's
@@ -162,22 +172,22 @@ func TestScheduleBackgroundJobs_PlatformGates(t *testing.T) {
 		{
 			name: "youtube without a gateway url",
 			cfg:  &c.TripbotConfig{Platform: "youtube"},
-			want: neutralJobs,
+			want: offTwitchJobs,
 		},
 		{
 			name: "youtube with a gateway url",
 			cfg:  &c.TripbotConfig{Platform: "youtube", YouTubeAPIURL: "http://gateway-youtube:8080"},
-			want: append(slices.Clone(neutralJobs), youtubeDiscoveryJob),
+			want: append(slices.Clone(offTwitchJobs), youtubeDiscoveryJob, youtubeFollowerDiff),
 		},
 		{
 			name: "facebook without a gateway url",
 			cfg:  &c.TripbotConfig{Platform: "facebook"},
-			want: neutralJobs,
+			want: offTwitchJobs,
 		},
 		{
 			name: "facebook with a gateway url",
 			cfg:  &c.TripbotConfig{Platform: "facebook", FacebookAPIURL: "http://gateway-facebook:8080"},
-			want: append(slices.Clone(neutralJobs), facebookDiscoveryJob),
+			want: append(slices.Clone(offTwitchJobs), facebookDiscoveryJob),
 		},
 		{
 			// Both discovery gates key off their URL rather than the platform
@@ -190,25 +200,25 @@ func TestScheduleBackgroundJobs_PlatformGates(t *testing.T) {
 				YouTubeAPIURL:  "http://gateway-youtube:8080",
 				FacebookAPIURL: "http://gateway-facebook:8080",
 			},
-			want: append(slices.Clone(neutralJobs), youtubeDiscoveryJob, facebookDiscoveryJob),
+			want: append(slices.Clone(offTwitchJobs), youtubeDiscoveryJob, youtubeFollowerDiff, facebookDiscoveryJob),
 		},
 		{
 			name: "instagram",
 			cfg:  &c.TripbotConfig{Platform: "instagram"},
-			want: neutralJobs,
+			want: offTwitchJobs,
 		},
 		{
 			name: "tiktok",
 			cfg:  &c.TripbotConfig{Platform: "tiktok"},
-			want: neutralJobs,
+			want: offTwitchJobs,
 		},
 		{
-			// An unrecognised platform is not Twitch, so it gets the neutral set
-			// and nothing else — the conservative default, matching how
+			// An unrecognised platform is not Twitch, so it gets the off-Twitch
+			// set and nothing else — the conservative default, matching how
 			// platformCommandScope treats an undeclared platform.
-			name: "unknown platform gets only the neutral set",
+			name: "unknown platform gets only the off-Twitch set",
 			cfg:  &c.TripbotConfig{Platform: "kick"},
-			want: neutralJobs,
+			want: offTwitchJobs,
 		},
 	}
 

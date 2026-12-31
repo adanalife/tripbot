@@ -27,7 +27,7 @@ func TestFind_NotFoundVsDBError(t *testing.T) {
 		db := testdb.New(t)
 		seedUsers(t, db, User{Username: "somebody", Miles: 1})
 
-		// A cancelled context is the cheapest real query failure: the row is
+		// A canceled context is the cheapest real query failure: the row is
 		// there, so a not-found return would mean the error got swallowed.
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -134,7 +134,7 @@ func TestCreate_SurfacesFailure(t *testing.T) {
 	t.Run("the underlying DB error is wrapped, not replaced", func(t *testing.T) {
 		testdb.New(t)
 
-		// A cancelled context is the cheapest real query failure.
+		// A canceled context is the cheapest real query failure.
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
@@ -171,7 +171,7 @@ func TestFindOrCreate_SurfacesFailure(t *testing.T) {
 		db := testdb.New(t)
 		seedUsers(t, db, User{Username: "unreadable", Miles: 1})
 
-		// A cancelled context is the cheapest real query failure: the row
+		// A canceled context is the cheapest real query failure: the row
 		// exists, so this can only be the Find half failing.
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -352,6 +352,49 @@ func TestSetExcludeFromLeaderboard(t *testing.T) {
 	}
 }
 
+// A star and a note persist, survive a session save (which never writes
+// them), and the starred list reads them back.
+func TestSetStarredAndNote(t *testing.T) {
+	testdb.New(t)
+	ctx := context.Background()
+
+	s := New(testConf, noopChatterSource{})
+	user, err := FindOrCreate(ctx, testConf.Platform, "kiwi")
+	if err != nil {
+		t.Fatalf("FindOrCreate: %v", err)
+	}
+	if _, err := FindOrCreate(ctx, testConf.Platform, "stranger"); err != nil {
+		t.Fatalf("FindOrCreate: %v", err)
+	}
+	if err := s.SetStarred(ctx, "kiwi", true); err != nil {
+		t.Fatalf("SetStarred: %v", err)
+	}
+	if err := s.SetNote(ctx, "kiwi", "my sister"); err != nil {
+		t.Fatalf("SetNote: %v", err)
+	}
+	user.save(ctx) // the stale copy from before the writes
+
+	got, err := Starred(ctx)
+	if err != nil {
+		t.Fatalf("Starred: %v", err)
+	}
+	if len(got) != 1 || got[0].Username != "kiwi" || got[0].Note != "my sister" {
+		t.Errorf("Starred = %+v, want kiwi with her note", got)
+	}
+
+	// Someone who has only followed has no row; a note files one, with no visit.
+	if err := s.SetNote(ctx, "newfollower", "friend from school"); err != nil {
+		t.Fatalf("SetNote on an unseen user: %v", err)
+	}
+	ghost, err := Find(ctx, testConf.Platform, "newfollower")
+	if err != nil {
+		t.Fatalf("Find after SetNote: %v", err)
+	}
+	if ghost.Note != "friend from school" || ghost.NumVisits != 0 {
+		t.Errorf("unseen user = note %q, %d visits; want the note and 0 visits", ghost.Note, ghost.NumVisits)
+	}
+}
+
 func TestGuessCooldownRemaining(t *testing.T) {
 	t.Run("zero lastLocation returns no cooldown", func(t *testing.T) {
 		u := User{}
@@ -418,5 +461,20 @@ func TestSetLastLocationTime(t *testing.T) {
 	after := time.Now()
 	if u.lastLocation.Before(before) || u.lastLocation.After(after) {
 		t.Fatalf("lastLocation %v not in [%v, %v]", u.lastLocation, before, after)
+	}
+}
+
+// users.id is a SERIAL, so ids pass 65,535 as the table grows; a user there
+// must still load.
+func TestFind_IDAboveUint16(t *testing.T) {
+	db := testdb.New(t)
+	seedUsers(t, db, User{ID: 70000, Username: "latecomer"})
+
+	u, err := Find(context.Background(), testConf.Platform, "latecomer")
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	if u.ID != 70000 {
+		t.Errorf("ID = %d, want 70000", u.ID)
 	}
 }

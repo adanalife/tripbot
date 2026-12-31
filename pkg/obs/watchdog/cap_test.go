@@ -3,6 +3,7 @@ package watchdog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -118,9 +119,9 @@ func TestBroadcastCapRestartsOncePerBroadcast(t *testing.T) {
 	})
 }
 
-// A failed restart is reported to OnRestart with its error, and still counts
-// as this broadcast's one restart: the loop does not retry it every tick.
-func TestBroadcastCapReportsAFailedRestartOnce(t *testing.T) {
+// A failed restart is reported to OnRestart with its error and tried again on
+// the next tick, up to capRestartAttempts times for the broadcast, then left.
+func TestBroadcastCapRetriesAFailedRestartAFewTimes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		restartErr := errors.New("obs: connection refused")
 		f := &capFixture{restartErr: restartErr}
@@ -128,14 +129,38 @@ func TestBroadcastCapReportsAFailedRestartOnce(t *testing.T) {
 		stop := startCap(t, f)
 		defer stop()
 
-		tick(5)
-		if got := f.restartCount(); got != 1 {
-			t.Fatalf("restarts after a failed restart = %d, want 1", got)
+		tick(10)
+		if got := f.restartCount(); got != capRestartAttempts {
+			t.Fatalf("restarts after failed restarts = %d, want %d", got, capRestartAttempts)
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if len(f.outcomes) != 1 || !errors.Is(f.outcomes[0], restartErr) {
-			t.Fatalf("OnRestart calls = %v, want one carrying %v", f.outcomes, restartErr)
+		if len(f.outcomes) != capRestartAttempts {
+			t.Fatalf("OnRestart calls = %v, want %d", f.outcomes, capRestartAttempts)
+		}
+		for _, err := range f.outcomes {
+			if !errors.Is(err, restartErr) {
+				t.Fatalf("OnRestart calls = %v, want each carrying %v", f.outcomes, restartErr)
+			}
+		}
+	})
+}
+
+// A retry that succeeds is the broadcast's restart: the loop stops there.
+func TestBroadcastCapStopsRetryingOnceARestartSucceeds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &capFixture{restartErr: errors.New("obs: connection refused")}
+		f.set(obs.StreamSteady, time.Now().Add(-capMaxAge-time.Minute))
+		stop := startCap(t, f)
+		defer stop()
+
+		tick(1)
+		f.mu.Lock()
+		f.restartErr = nil
+		f.mu.Unlock()
+		tick(10)
+		if got := f.restartCount(); got != 2 {
+			t.Fatalf("restarts = %d, want 2 (one failure, one success)", got)
 		}
 	})
 }
@@ -271,7 +296,7 @@ func fakeOBS(t *testing.T, stopErr error) *obsCalls {
 		defer c.mu.Unlock()
 		c.calls = append(c.calls, "start")
 		c.startCtx = ctx
-		// A real start dials OBS, which a cancelled context refuses.
+		// A real start dials OBS, which a canceled context refuses.
 		return ctx.Err()
 	}
 	return c
@@ -359,6 +384,89 @@ func TestRestartBroadcastStopFailureSkipsTheStart(t *testing.T) {
 		}
 		if got := c.sequence(); got != "stop" {
 			t.Fatalf("OBS calls = %q, want stop only", got)
+		}
+	})
+}
+
+// unconfirmedStop is what stopOBSOutput returns when OBS accepted the stop but
+// the output was never seen going down.
+func unconfirmedStop(cause error) error {
+	return fmt.Errorf("%w: %w", errStopUnconfirmed, cause)
+}
+
+// A stop OBS accepted but never finished still gets a start: the watchdog reads
+// a stopped output as the operator's and stands down, so ending the restart
+// there would leave the stream dark.
+func TestRestartOBSOutputStartsAfterAnUnconfirmedStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := fakeOBS(t, unconfirmedStop(errors.New("obs output still active 30s after StopStream")))
+		if err := RestartOBSOutput(t.Context()); err != nil {
+			t.Fatalf("RestartOBSOutput = %v, want nil", err)
+		}
+		if got := c.sequence(); got != "stop,start" {
+			t.Fatalf("OBS calls = %q, want stop,start", got)
+		}
+	})
+}
+
+// A caller canceled mid-restart still gets the output back, on a context of
+// its own that startTimeout bounds.
+func TestRestartOBSOutputStartsAfterTheCallerCancels(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		c := fakeOBS(t, unconfirmedStop(ctx.Err()))
+		if err := RestartOBSOutput(ctx); err != nil {
+			t.Fatalf("RestartOBSOutput = %v, want nil", err)
+		}
+		if got := c.sequence(); got != "stop,start" {
+			t.Fatalf("OBS calls = %q, want stop,start", got)
+		}
+		if _, ok := c.startCtx.Deadline(); !ok {
+			t.Fatal("start ran with no deadline, want startTimeout bounding it")
+		}
+	})
+}
+
+// A stop OBS never accepted means the output is still up: nothing to start.
+func TestRestartOBSOutputStopFailureSkipsTheStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopErr := errors.New("obs: connection refused")
+		c := fakeOBS(t, stopErr)
+		if err := RestartOBSOutput(t.Context()); !errors.Is(err, stopErr) {
+			t.Fatalf("RestartOBSOutput = %v, want it to wrap %v", err, stopErr)
+		}
+		if got := c.sequence(); got != "stop" {
+			t.Fatalf("OBS calls = %q, want stop only", got)
+		}
+	})
+}
+
+// A broadcast restart whose stop was never confirmed starts the output without
+// waiting on the platform, and reports both failures if the start fails too.
+func TestRestartBroadcastStartsAfterAnUnconfirmedStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		stopErr := unconfirmedStop(ctx.Err())
+		c := fakeOBS(t, stopErr)
+		live := func(context.Context) (bool, error) {
+			t.Fatal("live-check ran after an unconfirmed stop")
+			return false, nil
+		}
+		if err := RestartBroadcast(ctx, live); err != nil {
+			t.Fatalf("RestartBroadcast = %v, want nil", err)
+		}
+		if got := c.sequence(); got != "stop,start" {
+			t.Fatalf("OBS calls = %q, want stop,start", got)
+		}
+
+		startErr := errors.New("obs: OutputRunning")
+		fakeOBS(t, stopErr)
+		startOBSOutput = func(context.Context) error { return startErr }
+		err := RestartBroadcast(ctx, live)
+		if !errors.Is(err, errStopUnconfirmed) || !errors.Is(err, startErr) {
+			t.Fatalf("RestartBroadcast = %v, want it to carry both the stop and start errors", err)
 		}
 	})
 }

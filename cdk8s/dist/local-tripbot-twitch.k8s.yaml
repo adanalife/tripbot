@@ -38,6 +38,8 @@ spec:
   selector:
     matchLabels:
       app: tripbot-twitch
+  strategy:
+    type: Recreate
   template:
     metadata:
       annotations:
@@ -95,6 +97,10 @@ spec:
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - mountPath: /opt/tripbot/assets/radio
+              name: radio-stations
+              readOnly: true
       initContainers:
         - args:
             - -path
@@ -109,7 +115,7 @@ spec:
                 name: tripbot-twitch-config
             - secretRef:
                 name: tripbot-secret
-          image: adanalife/tripbot:latest
+          image: adanalife/tripbot-migrate:latest
           imagePullPolicy: Always
           name: migrate
           resources:
@@ -129,6 +135,11 @@ spec:
         runAsUser: 65532
         seccompProfile:
           type: RuntimeDefault
+      volumes:
+        - name: radio-stations
+          secret:
+            optional: true
+            secretName: tripbot-radio-stations
 ---
 apiVersion: v1
 kind: Service
@@ -146,3 +157,29 @@ spec:
   selector:
     app: tripbot-twitch
   type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: tripbot-twitch
+    app.kubernetes.io/part-of: tripbot
+  name: tripbot-twitch
+  namespace: default
+spec:
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: default
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 8080
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: tripbot-twitch
+  policyTypes:
+    - Ingress

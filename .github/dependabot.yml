@@ -41,10 +41,13 @@ updates:
   # defaults, so the otherwise-automatic dependencies/ecosystem labels are
   # restated here.
   #
-  # Every ecosystem here batches its minor and patch bumps into one PR per run.
-  # A major is deliberately left out of every non-Actions group so it arrives on
-  # its own, where a breaking change is attributable to a single dependency
-  # instead of hiding among a dozen safe ones.
+  # Every ecosystem batches into one PR per run, majors included, and a second
+  # group per ecosystem catches security updates, which Dependabot otherwise
+  # opens one PR per advisory on whatever day it lands. Each solo PR costs a
+  # full CI run and touches the same lockfile as its siblings, so the first
+  # merge leaves the rest conflicting -- and rebase-strategy is disabled, so
+  # nothing repairs them. A red group is bisected by hand; that is cheaper
+  # than the queue of single-bump PRs it replaces.
   - package-ecosystem: gomod
     directory: /
     schedule:
@@ -55,17 +58,14 @@ updates:
       go-deps:
         patterns:
           - "*"
-        update-types:
-          - minor
-          - patch
+      go-deps-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
     labels:
       - dependencies
       - go
       - skip-changelog
-  # The Actions group takes majors too, unlike the others. An action major is
-  # normally a runner or Node version bump rather than an API break, so the
-  # attributability that keeps majors solo elsewhere buys little here — and
-  # holding them out produced a standing queue of one-line PRs nobody merged.
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -80,6 +80,10 @@ updates:
       actions:
         patterns:
           - "*"
+      actions-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
     labels:
       - dependencies
       - github_actions
@@ -88,22 +92,35 @@ updates:
       default-days: 7
     rebase-strategy: disabled
   - package-ecosystem: docker
-    directory: infra/docker/tripbot
+    directories:
+      - infra/docker/tripbot
+      - infra/docker/migrate
+      - infra/docker/onscreens-server
+      - infra/docker/test
     schedule:
       interval: weekly
       day: monday
       time: "13:00"
+    groups:
+      docker:
+        patterns:
+          - "*"
+      docker-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
     labels:
       - dependencies
       - docker
       - skip-changelog
+    cooldown:
+      default-days: 7
+    rebase-strategy: disabled
   # The cdk8s CLI and its jsii toolchain. Dependabot has no mise backend, so
   # this is only reachable because the CLI is pinned in package-lock.json
   # rather than cdk8s/.mise.toml. The cdk8s gate re-synths on the bump PR, so a
   # codegen change that would move dist/ fails the PR instead of main.
-    cooldown:
-      default-days: 7
-    rebase-strategy: disabled
+  #
   # Direct dependencies only: the point of the lockfile is that cdk8s-cli's
   # transitive tree moves when the CLI moves, so a lone transitive bump is
   # churn against a pin that is deliberate.
@@ -117,9 +134,10 @@ updates:
       cdk8s:
         patterns:
           - "*"
-        update-types:
-          - minor
-          - patch
+      cdk8s-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
     labels:
       - dependencies
       - javascript
@@ -143,9 +161,10 @@ updates:
       python:
         patterns:
           - "*"
-        update-types:
-          - minor
-          - patch
+      python-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
     labels:
       - dependencies
       - python

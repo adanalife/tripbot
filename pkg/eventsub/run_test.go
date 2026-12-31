@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/instrumentation"
 	"github.com/coder/websocket"
 )
 
@@ -184,6 +185,17 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 			notificationFrame("channel.subscription.message",
 				`{"user_name":"resubber","tier":"3000","cumulative_months":12,"streak_months":3,"message":{"text":"hi dana"}}`),
 			notificationFrame("channel.raid", `{"from_broadcaster_user_name":"raider","viewers":77}`),
+			notificationFrame("channel.cheer", `{"user_name":"cheerer","bits":100,"is_anonymous":false,"message":"cheer100 hi"}`),
+			notificationFrame("channel.cheer", `{"user_name":"","bits":5,"is_anonymous":true,"message":"cheer5"}`),
+			notificationFrame("channel.chat.notification",
+				`{"chatter_user_name":"regular","notice_type":"watch_streak","message":{"text":"o7"},`+
+					`"watch_streak":{"streak_count":5,"channel_points_awarded":450}}`),
+			// Every other notice on the subscription is someone else's to
+			// handle, and a streak notice with no streak is not one.
+			notificationFrame("channel.chat.notification",
+				`{"chatter_user_name":"resubber","notice_type":"resub","message":{"text":"hi"},"resub":{"cumulative_months":12}}`),
+			notificationFrame("channel.chat.notification",
+				`{"chatter_user_name":"regular","notice_type":"watch_streak","watch_streak":null}`),
 		},
 	}
 	cfg := f.start(t)
@@ -213,17 +225,28 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 			record("resub " + u + " " + strconv.Itoa(cum) + "/" + strconv.Itoa(streak) + " " + tier + " " + msg)
 		},
 		OnRaid: func(from string, viewers int) { record("raid " + from + " " + strconv.Itoa(viewers)) },
+		OnCheer: func(u string, bits int, anon bool) {
+			record("cheer " + u + " " + strconv.Itoa(bits) + " " + strconv.FormatBool(anon))
+		},
+		OnWatchStreak: func(u string, streak int, msg string) {
+			record("streak " + u + " " + strconv.Itoa(streak) + " " + msg)
+		},
 	}
 
-	if err := run(t, cfg, h); err != nil {
-		t.Fatalf("Run after a normal close = %v, want nil", err)
+	// The close ends the session, and a lost session is an error however it
+	// was closed: nil would read as a clean shutdown and stop the redial.
+	if err := run(t, cfg, h); err == nil {
+		t.Fatal("Run after the close returned nil, want an error so the loop redials")
 	}
 
 	want := []string{
+		"cheer  5 true",
+		"cheer cheerer 100 false",
 		"follow follower",
 		"gift gifter 5 1000 true",
 		"raid raider 77",
 		"resub resubber 12/3 3000 hi dana",
+		"streak regular 5 o7",
 		"sub subber 2000 true",
 		"unsub leaver 1000 false",
 	}
@@ -252,6 +275,8 @@ func TestRun_SubscribesAndDispatches(t *testing.T) {
 		"channel.subscription.gift":    {"1", bcast},
 		"channel.subscription.message": {"1", bcast},
 		"channel.raid":                 {"1", map[string]string{"to_broadcaster_user_id": "42"}},
+		"channel.cheer":                {"1", bcast},
+		"channel.chat.notification":    {"1", map[string]string{"broadcaster_user_id": "42", "user_id": "42"}},
 	}
 	reqs := f.requests()
 	if len(reqs) != len(wantSubs) {
@@ -285,8 +310,10 @@ func TestRun_SubscribesOnlyRegisteredHandlers(t *testing.T) {
 	f := &fakeTwitch{respond: accepted, closeCode: websocket.StatusNormalClosure}
 	cfg := f.start(t)
 
-	if err := run(t, cfg, Handlers{OnRaid: func(string, int) {}}); err != nil {
-		t.Fatalf("Run = %v, want nil", err)
+	// A normal close (1000) outside a reconnect is reported too — the library
+	// hands it back as no error, and the session is just as gone.
+	if err := run(t, cfg, Handlers{OnRaid: func(string, int) {}}); err == nil {
+		t.Fatal("Run after a normal close returned nil, want an error so the loop redials")
 	}
 	reqs := f.requests()
 	if len(reqs) != 1 || reqs[0].Type != "channel.raid" {
@@ -346,10 +373,11 @@ func TestRun_TokenRejection(t *testing.T) {
 	}
 }
 
-// Cancelling the context is the shutdown path: Run must return promptly rather
-// than hold the socket open. The value is not asserted — the library returns nil
-// or "use of closed network connection" depending on which of its goroutines
-// notices the cancellation first, and the caller checks ctx before redialing.
+// Canceling the context is the shutdown path: Run must return promptly, and
+// with nil, rather than hold the socket open. The library itself returns nil or
+// "use of closed network connection" depending on which of its goroutines
+// notices the cancellation first. The cancel lands mid-round, so this also
+// covers a subscribe round that outlives the socket.
 func TestRun_ReturnsNilOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -360,9 +388,109 @@ func TestRun_ReturnsNilOnCancel(t *testing.T) {
 	go func() { done <- Run(ctx, cfg, Handlers{OnFollow: func(string) {}}) }()
 	select {
 	case err := <-done:
-		t.Logf("Run after cancel returned %v", err)
+		if err != nil {
+			t.Fatalf("Run after cancel returned %v, want nil", err)
+		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return after its context was cancelled")
+		t.Fatal("Run did not return after its context was canceled")
 	}
 	f.waitRound(t)
+}
+
+// A 403 names the scope the grant lacks: each refused event type's scope is
+// reported once, and a round with no refusal reports none, so a re-consent
+// clears the report on the next dial.
+func TestRun_ReportsMissingScopes(t *testing.T) {
+	cases := []struct {
+		name    string
+		respond func(string) (int, string)
+		want    []string
+	}{
+		{
+			name: "follow, cheer and the subscription family refused",
+			respond: func(ev string) (int, string) {
+				if ev == "channel.raid" {
+					return accepted(ev)
+				}
+				return http.StatusForbidden, `{"error":"Forbidden","status":403}`
+			},
+			want: []string{"bits:read", "channel:read:subscriptions", "moderator:read:followers"},
+		},
+		{
+			name: "a 401 is a refused token, not a missing scope",
+			respond: func(ev string) (int, string) {
+				if ev == "channel.follow" {
+					return http.StatusUnauthorized, `{"status":401}`
+				}
+				return accepted(ev)
+			},
+			want: []string{},
+		},
+		{name: "everything accepted", respond: accepted, want: []string{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeTwitch{respond: tc.respond, closeCode: websocket.StatusNormalClosure}
+			cfg := f.start(t)
+			// The library runs the callback on its own goroutine.
+			reports := make(chan []string, 1)
+			h := Handlers{
+				OnFollow:        func(string) {},
+				OnSubscribe:     func(string, bool, string) {},
+				OnUnsubscribe:   func(string, bool, string) {},
+				OnGift:          func(string, int, string, bool) {},
+				OnResub:         func(string, int, int, string, string) {},
+				OnRaid:          func(string, int) {},
+				OnCheer:         func(string, int, bool) {},
+				OnMissingScopes: func(s []string) { reports <- slices.Clone(s) },
+			}
+			if err := run(t, cfg, h); err == nil {
+				t.Fatal("Run after the close returned nil, want an error so the loop redials")
+			}
+			var got []string
+			select {
+			case got = <-reports:
+			case <-time.After(10 * time.Second):
+				t.Fatal("OnMissingScopes never called")
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("missing scopes = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The session latch /health/deps reads: up once a round holds a subscription,
+// down the moment Run returns, and down after a round Twitch wholly denied.
+func TestRun_ReportsTheSession(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &fakeTwitch{respond: accepted, holdOpen: true}
+	cfg := f.start(t)
+
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg, Handlers{OnRaid: func(string, int) {}}) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if up, _ := instrumentation.EventSubSubscriptions.Session(); up {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("session never reported up after an accepted round")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if up, reported := instrumentation.EventSubSubscriptions.Session(); up || !reported {
+		t.Errorf("Session after Run returned = (%v, %v), want (false, true)", up, reported)
+	}
+
+	denied := &fakeTwitch{respond: func(string) (int, string) { return http.StatusForbidden, `{"status":403}` }, closeCode: 4003}
+	if err := run(t, denied.start(t), Handlers{OnRaid: func(string, int) {}}); err == nil {
+		t.Fatal("Run after a 4003 close = nil, want an error")
+	}
+	if up, _ := instrumentation.EventSubSubscriptions.Session(); up {
+		t.Error("Session up after a wholly denied round, want down")
+	}
 }

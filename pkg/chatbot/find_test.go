@@ -3,10 +3,16 @@ package chatbot
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/adanalife/tripbot/pkg/database"
+	terrors "github.com/adanalife/tripbot/pkg/errors"
 	"github.com/adanalife/tripbot/pkg/video"
 )
 
@@ -15,17 +21,27 @@ import (
 type noopSearch struct{}
 
 func (noopSearch) Find(_ context.Context, _ string) ([]SearchHit, error) { return nil, nil }
+func (noopSearch) Similar(_ context.Context, _ string, _ float64) ([]SearchHit, error) {
+	return nil, nil
+}
 
-// recordingSearch returns canned hits / error and records the queries it saw,
-// so command tests can assert !find behavior without NATS or a model.
+// recordingSearch returns canned hits / error and records the queries and
+// anchors it saw, so command tests can assert !find behavior without NATS or
+// a model.
 type recordingSearch struct {
 	Hits    []SearchHit
 	Err     error
 	Queries []string
+	Anchors []string
 }
 
 func (r *recordingSearch) Find(_ context.Context, query string) ([]SearchHit, error) {
 	r.Queries = append(r.Queries, query)
+	return r.Hits, r.Err
+}
+
+func (r *recordingSearch) Similar(_ context.Context, slug string, tsSec float64) ([]SearchHit, error) {
+	r.Anchors = append(r.Anchors, fmt.Sprintf("%s@%v", slug, tsSec))
 	return r.Hits, r.Err
 }
 
@@ -50,7 +66,8 @@ func TestFindCmd_JumpsToClosestHit(t *testing.T) {
 	app, recPlayout, recChat := newFindTestApp(t, search)
 
 	runAsAdmin(t, func() {
-		app.findCmd(context.Background(), newTestUser(adminUser), []string{"snowy", "mountains"})
+		app.findCmd(context.Background(), newAdminUser(), []string{"snowy", "mountains"})
+		app.finds.Wait()
 	})
 
 	if len(search.Queries) != 1 || search.Queries[0] != "snowy mountains" {
@@ -61,9 +78,10 @@ func TestFindCmd_JumpsToClosestHit(t *testing.T) {
 	if len(recPlayout.Calls) != 1 || recPlayout.Calls[0] != want {
 		t.Errorf("expected Playout call %q, got %v", want, recPlayout.Calls)
 	}
-	// The jump message must not name the state, so a viewer can still guess it.
-	if got := recChat.Output(); !strings.Contains(got, "Jumping") || strings.Contains(got, "Nevada") {
-		t.Errorf("expected a jump message that omits the state, got %q", got)
+	// The jump message must not name the state, so a viewer can still guess
+	// it, nor repeat the query, which is viewer text.
+	if got := recChat.Output(); !strings.Contains(got, "Jumping") || strings.Contains(got, "Nevada") || strings.Contains(got, "snowy") {
+		t.Errorf("expected a jump message that omits the state and the query, got %q", got)
 	}
 }
 
@@ -72,14 +90,15 @@ func TestFindCmd_NoHits(t *testing.T) {
 	app, recPlayout, recChat := newFindTestApp(t, &recordingSearch{Hits: nil})
 
 	runAsAdmin(t, func() {
-		app.findCmd(context.Background(), newTestUser(adminUser), []string{"unicorns"})
+		app.findCmd(context.Background(), newAdminUser(), []string{"unicorns"})
+		app.finds.Wait()
 	})
 
 	if len(recPlayout.Calls) != 0 {
 		t.Errorf("expected no Playout jump on a miss, got %v", recPlayout.Calls)
 	}
-	if got := recChat.Output(); !strings.Contains(got, "Couldn't find") {
-		t.Errorf("expected a not-found reply, got %q", got)
+	if got := recChat.Output(); !strings.Contains(got, "Couldn't find") || strings.Contains(got, "unicorns") {
+		t.Errorf("expected a not-found reply that omits the query, got %q", got)
 	}
 }
 
@@ -91,7 +110,8 @@ func TestFindCmd_DistanceTooFarIsAMiss(t *testing.T) {
 	app, recPlayout, recChat := newFindTestApp(t, search)
 
 	runAsAdmin(t, func() {
-		app.findCmd(context.Background(), newTestUser(adminUser), []string{"something"})
+		app.findCmd(context.Background(), newAdminUser(), []string{"something"})
+		app.finds.Wait()
 	})
 
 	if len(recPlayout.Calls) != 0 {
@@ -107,7 +127,8 @@ func TestFindCmd_SearchError(t *testing.T) {
 	app, recPlayout, recChat := newFindTestApp(t, &recordingSearch{Err: errors.New("responder down")})
 
 	runAsAdmin(t, func() {
-		app.findCmd(context.Background(), newTestUser(adminUser), []string{"anything"})
+		app.findCmd(context.Background(), newAdminUser(), []string{"anything"})
+		app.finds.Wait()
 	})
 
 	if len(recPlayout.Calls) != 0 {
@@ -124,7 +145,7 @@ func TestFindCmd_NoArgsShowsUsage(t *testing.T) {
 	app, recPlayout, recChat := newFindTestApp(t, search)
 
 	runAsAdmin(t, func() {
-		app.findCmd(context.Background(), newTestUser(adminUser), nil)
+		app.findCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	if len(search.Queries) != 0 {
@@ -148,7 +169,7 @@ func TestSearchFrameEmbeddings_ScansRows(t *testing.T) {
 			AddRow("2018_0601_000000_001", 12.0, "Utah", 0.55))
 
 	hits, err := searchFrameEmbeddings(context.Background(), database.GormDB(),
-		[]float32{0.1, 0.2, 0.3}, "model-x", nil, nil, 5)
+		[]float32{0.1, 0.2, 0.3}, "model-x", s1Live, nil, nil, 5)
 	if err != nil {
 		t.Fatalf("searchFrameEmbeddings: %v", err)
 	}
@@ -175,7 +196,7 @@ func TestSearchFrameEmbeddings_WithStateAndMonthFilters(t *testing.T) {
 			AddRow("2018_0514_224801_013", 5.0, "Nevada", 0.3))
 
 	hits, err := searchFrameEmbeddings(context.Background(), database.GormDB(),
-		[]float32{0.1, 0.2}, "model-x", []string{"Nevada"}, []int{5}, 5)
+		[]float32{0.1, 0.2}, "model-x", s1Live, []string{"Nevada"}, []int{5}, 5)
 	if err != nil {
 		t.Fatalf("searchFrameEmbeddings: %v", err)
 	}
@@ -187,8 +208,29 @@ func TestSearchFrameEmbeddings_WithStateAndMonthFilters(t *testing.T) {
 	}
 }
 
+// s1Live is the live set every deployed env airs today: season 1 alone.
+var s1Live = []string{video.CorpusS1}
+
+// The search stays inside the live corpora and nothing else gates a clip:
+// a frame from a reviewed clip in a parked corpus is out, an unreviewed clip's
+// frame in a live one is in.
+func TestSearchFrameEmbeddings_FiltersToLiveCorpora(t *testing.T) {
+	mock := installMockDB(t)
+	mock.ExpectQuery(`AND v\.corpus IN \(\$3,\$4\)\s+ORDER BY`).
+		WithArgs(sqlmock.AnyArg(), "model-x", video.CorpusS1, video.CorpusS2, sqlmock.AnyArg(), 5).
+		WillReturnRows(mock.NewRows([]string{"slug", "ts_sec", "state", "distance"}))
+
+	if _, err := searchFrameEmbeddings(context.Background(), database.GormDB(),
+		[]float32{0.1}, "model-x", []string{video.CorpusS1, video.CorpusS2}, nil, nil, 5); err != nil {
+		t.Fatalf("searchFrameEmbeddings: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet sqlmock expectations: %v", err)
+	}
+}
+
 func TestSearchFrameEmbeddings_EmptyVector(t *testing.T) {
-	if _, err := searchFrameEmbeddings(context.Background(), nil, nil, "model-x", nil, nil, 5); err == nil {
+	if _, err := searchFrameEmbeddings(context.Background(), nil, nil, "model-x", s1Live, nil, nil, 5); err == nil {
 		t.Error("expected an error for an empty query vector")
 	}
 }
@@ -283,5 +325,260 @@ func TestFind_OperatorVerdicts(t *testing.T) {
 				t.Errorf("Find should say nothing in chat, got %q", got)
 			}
 		})
+	}
+}
+
+func TestFind_OperatorStateNameJumpsToTheState(t *testing.T) {
+	cases := []struct {
+		name       string
+		video      *recordingVideo
+		wantOK     bool
+		wantDetail string
+		wantCalls  []string
+	}{
+		{"jumps", &recordingVideo{RandomVid: video.Video{Slug: "2019_0615_183000_001", State: "Utah"}},
+			true, "Jumping to Utah.", []string{`PlayFileInPlaylist("2019_0615_183000_001.MP4")`}},
+		{"no footage", &recordingVideo{RandomErr: terrors.ErrNoFootageForState},
+			false, "No footage for Utah yet.", nil},
+		{"lookup down", &recordingVideo{RandomErr: errors.New("db down")},
+			false, "Couldn't look up footage for Utah.", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			enablePlayback(t)
+			search := &recordingSearch{}
+			app, recPlayout, recChat := newFindTestApp(t, search)
+			app.Video = c.video
+
+			var ok bool
+			var detail string
+			runAsAdmin(t, func() { ok, detail = app.Find(context.Background(), " Utah ") })
+
+			if ok != c.wantOK || detail != c.wantDetail {
+				t.Errorf("Find = %v, %q; want %v, %q", ok, detail, c.wantOK, c.wantDetail)
+			}
+			if !slices.Equal(recPlayout.Calls, c.wantCalls) {
+				t.Errorf("playout calls = %v, want %v", recPlayout.Calls, c.wantCalls)
+			}
+			if len(search.Queries) != 0 {
+				t.Errorf("a state name should not reach the scene search, got %v", search.Queries)
+			}
+			if got := recChat.Output(); got != "" {
+				t.Errorf("Find should say nothing in chat, got %q", got)
+			}
+		})
+	}
+}
+
+// A miss doesn't warp, so it would leave the warp timer open; the find
+// budget is what stops a crowd's misses from each costing an embed.
+func TestFindCmd_MissSpendsTheChannelBudget(t *testing.T) {
+	enablePlayback(t)
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Time{})
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+	search := &recordingSearch{Hits: nil}
+	app, _, recChat := newFindTestApp(t, search)
+	ctx := context.Background()
+
+	app.findCmd(ctx, newTestUser("viewer1"), []string{"unicorns"})
+	app.finds.Wait()
+	app.findCmd(ctx, newTestUser("viewer2"), []string{"dragons"})
+	app.finds.Wait()
+
+	if len(search.Queries) != 1 {
+		t.Errorf("searches = %v, want only the first inside the find cooldown", search.Queries)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "One search at a time") {
+		t.Errorf("second find: got %q, want the one-at-a-time reply", got)
+	}
+	if !app.findAllowed(time.Now().Add(findCooldown)) {
+		t.Error("find still refused once the cooldown has passed")
+	}
+}
+
+func TestFindCmd_EmergencySwitchOff(t *testing.T) {
+	enablePlayback(t)
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Time{})
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
+	search := &recordingSearch{}
+	app, _, recChat := newFindTestApp(t, search)
+	app.Flags = &recordingFlags{Set: map[string]bool{findOffFlagKey: true}}
+
+	app.findCmd(context.Background(), newTestUser("viewer1"), []string{"tunnel"})
+
+	if len(search.Queries) != 0 {
+		t.Errorf("searches = %v, want none with find switched off", search.Queries)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "switched off") {
+		t.Errorf("got %q, want the switched-off reply", got)
+	}
+}
+
+// blockingSearch holds every search until release is closed.
+type blockingSearch struct{ release chan struct{} }
+
+func (b blockingSearch) Find(_ context.Context, _ string) ([]SearchHit, error) {
+	<-b.release
+	return nil, nil
+}
+
+func (b blockingSearch) Similar(_ context.Context, _ string, _ float64) ([]SearchHit, error) {
+	<-b.release
+	return nil, nil
+}
+
+// The chat loop handles one message at a time, so the command has to hand
+// the search off and return: a held search must not hold the loop.
+func TestFindCmd_ReturnsWhileTheSearchRuns(t *testing.T) {
+	enablePlayback(t)
+	search := blockingSearch{release: make(chan struct{})}
+	app, _, recChat := newFindTestApp(t, search)
+
+	returned := make(chan struct{})
+	go func() {
+		runAsAdmin(t, func() {
+			app.findCmd(context.Background(), newAdminUser(), []string{"a", "tunnel"})
+		})
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("findCmd waited on the search")
+	}
+
+	close(search.release)
+	app.finds.Wait()
+	if got := recChat.Output(); !strings.Contains(got, "Couldn't find") {
+		t.Errorf("expected the search's verdict once it finished, got %q", got)
+	}
+}
+
+func newSimilarTestApp(t *testing.T, search Search, onScreen video.Video, elapsed time.Duration) (*App, *recordingPlayout, *recordingChat) {
+	t.Helper()
+	app, recPlayout, recChat := newFindTestApp(t, search)
+	app.Video = &recordingVideo{Vid: onScreen, Elapsed: elapsed}
+	return app, recPlayout, recChat
+}
+
+func TestSimilarCmd_JumpsToALookAlikeFromAnotherDay(t *testing.T) {
+	enablePlayback(t)
+	pinFindRandIntn(t, 0)
+	search := &recordingSearch{Hits: []SearchHit{
+		{Slug: "2018_0601_000000_001", TsSec: 40, State: "Utah", Distance: 0.05},
+		{Slug: "2018_0702_000000_009", TsSec: 8, State: "Idaho", Distance: 0.09},
+	}}
+	app, recPlayout, recChat := newSimilarTestApp(t, search,
+		video.Video{Slug: "2018_0514_224801_013"}, 90*time.Second)
+
+	runAsAdmin(t, func() {
+		app.similarCmd(context.Background(), newAdminUser(), nil)
+	})
+
+	// The anchor is the frame on screen.
+	if want := []string{"2018_0514_224801_013@90"}; !reflect.DeepEqual(search.Anchors, want) {
+		t.Fatalf("anchors = %v, want %v", search.Anchors, want)
+	}
+	// Lands findJumpLeadInSec ahead of the look-alike frame (40 - 12 = 28).
+	want := `PlayFileAtTimestamp("2018_0601_000000_001.MP4", 28.0)`
+	if len(recPlayout.Calls) != 1 || recPlayout.Calls[0] != want {
+		t.Errorf("expected Playout call %q, got %v", want, recPlayout.Calls)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "Jumping") || strings.Contains(got, "Utah") {
+		t.Errorf("expected a jump message that omits the state, got %q", got)
+	}
+}
+
+func TestSimilarCmd_NothingAlikeIsNotAJump(t *testing.T) {
+	enablePlayback(t)
+	for name, hits := range map[string][]SearchHit{
+		"no hits":      nil,
+		"too far away": {{Slug: "2018_0601_000000_001", TsSec: 40, Distance: similarMaxDistance + 0.01}},
+	} {
+		search := &recordingSearch{Hits: hits}
+		app, recPlayout, recChat := newSimilarTestApp(t, search, video.Video{Slug: "2018_0514_224801_013"}, time.Minute)
+		runAsAdmin(t, func() {
+			app.similarCmd(context.Background(), newAdminUser(), nil)
+		})
+		if len(recPlayout.Calls) != 0 {
+			t.Errorf("%s: expected no jump, got %v", name, recPlayout.Calls)
+		}
+		if got := recChat.Output(); !strings.Contains(got, "first time here") {
+			t.Errorf("%s: expected the no-match reply, got %q", name, got)
+		}
+	}
+}
+
+func TestSimilarCmd_SearchError(t *testing.T) {
+	enablePlayback(t)
+	search := &recordingSearch{Err: errors.New("db down")}
+	app, recPlayout, recChat := newSimilarTestApp(t, search, video.Video{Slug: "2018_0514_224801_013"}, time.Minute)
+	runAsAdmin(t, func() {
+		app.similarCmd(context.Background(), newAdminUser(), nil)
+	})
+	if len(recPlayout.Calls) != 0 {
+		t.Errorf("expected no jump, got %v", recPlayout.Calls)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "isn't available") {
+		t.Errorf("expected the unavailable reply, got %q", got)
+	}
+}
+
+func TestSimilarCmd_NothingOnScreen(t *testing.T) {
+	enablePlayback(t)
+	search := &recordingSearch{}
+	app, _, recChat := newSimilarTestApp(t, search, video.Video{}, 0)
+	runAsAdmin(t, func() {
+		app.similarCmd(context.Background(), newAdminUser(), nil)
+	})
+	if len(search.Anchors) != 0 {
+		t.Errorf("expected no search with nothing on screen, got %v", search.Anchors)
+	}
+	if got := recChat.Output(); !strings.Contains(got, "Nothing's on screen") {
+		t.Errorf("expected the nothing-on-screen reply, got %q", got)
+	}
+}
+
+func TestSimilarFrameEmbeddings_AnchorsOnTheFrameOnScreen(t *testing.T) {
+	mock := installMockDB(t)
+	day := "2018-05-14"
+	mock.ExpectQuery("ORDER BY abs").
+		WithArgs("2018_0514_224801_013", 90.0).
+		WillReturnRows(mock.NewRows([]string{"embedding", "model", "day"}).
+			AddRow("[0.1,0.2,0.3]", "model-x", day))
+	mock.ExpectQuery("date_filmed::date <>").
+		WithArgs("[0.1,0.2,0.3]", "model-x", video.CorpusS1, "2018_0514_224801_013", day, "[0.1,0.2,0.3]", 5).
+		WillReturnRows(mock.NewRows([]string{"slug", "ts_sec", "state", "distance"}).
+			AddRow("2018_0601_000000_001", 40.0, "Utah", 0.05))
+
+	hits, err := similarFrameEmbeddings(context.Background(), database.GormDB(),
+		"2018_0514_224801_013", 90, []string{video.CorpusS1}, 5)
+	if err != nil {
+		t.Fatalf("similarFrameEmbeddings: %v", err)
+	}
+	if len(hits) != 1 || hits[0].Slug != "2018_0601_000000_001" || hits[0].Distance != 0.05 {
+		t.Errorf("unexpected hits: %+v", hits)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet sqlmock expectations: %v", err)
+	}
+}
+
+func TestSimilarFrameEmbeddings_NoEmbeddedFrameIsNoHits(t *testing.T) {
+	mock := installMockDB(t)
+	mock.ExpectQuery("ORDER BY abs").
+		WillReturnRows(mock.NewRows([]string{"embedding", "model", "day"}))
+
+	hits, err := similarFrameEmbeddings(context.Background(), database.GormDB(), "unembedded", 1, []string{video.CorpusS1}, 5)
+	if err != nil {
+		t.Fatalf("similarFrameEmbeddings: %v", err)
+	}
+	if len(hits) != 0 {
+		t.Errorf("expected no hits for an unembedded clip, got %+v", hits)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet sqlmock expectations: %v", err)
 	}
 }

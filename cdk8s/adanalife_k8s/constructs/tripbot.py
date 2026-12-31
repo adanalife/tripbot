@@ -45,8 +45,13 @@ from adanalife_k8s.contract import load_contract
 from adanalife_k8s.constructs.image_gate import emit_image_gate
 from adanalife_k8s.eso import ESData
 from adanalife_k8s.naming import app_name, meta_labels, selector
+from adanalife_k8s.network_policy import emit_http_ingress_policy
 
 IMAGE = "adanalife/tripbot"
+# The schema image (migrate CLI + db/migrate + seed), published by the same
+# release run under the same tag, so it rides tripbot's pin and needs none of
+# its own. The image gate probes only IMAGE.
+MIGRATE_IMAGE = "adanalife/tripbot-migrate"
 DB_SECRET_NAME = "tripbot-database-creds"  # ESO-materialized DB creds (eso envs)
 LOCAL_DB_SECRET = "tripbot-secret"  # secret.env-built DB creds (laptop)
 # Identity label for the shared (non-per-platform) Secrets — they belong to the
@@ -64,6 +69,13 @@ NAME_IDENTITY = "tripbot"
 MUSIC_INDEX_CONFIGMAP = "obs-music-index"
 MUSIC_INDEX_MOUNT_PATH = "/opt/tripbot/assets/music-index"
 MUSIC_MOUNT_PATH = "/opt/tripbot/assets/music"
+
+# The radio bed's station list, materialized from SSM so the stations stay out
+# of git. Mounted optional for the same reason as the music index: a missing
+# parameter leaves the radio bed with no stations, not the pod unschedulable.
+# pkg/obs/beds.RadioStationsFile is RADIO_MOUNT_PATH/stations.json.
+RADIO_STATIONS_SECRET = "tripbot-radio-stations"
+RADIO_MOUNT_PATH = "/opt/tripbot/assets/radio"
 
 # Small but explicit requests for the helper containers (migrate init, one-shot
 # Job containers). Namespaces under a ResourceQuota that enforces requests.*
@@ -221,6 +233,7 @@ class Tripbot(Construct):
         labels = meta_labels(name)
         sel = selector(name)
         image = f"{IMAGE}:{env.tag_for('tripbot')}"
+        migrate_image = f"{MIGRATE_IMAGE}:{env.tag_for('tripbot')}"
         pull = env.pull_policy_for("tripbot")
         cm_name = config_map_name(platform)
         local = env.secret_source == "local"
@@ -319,7 +332,7 @@ class Tripbot(Construct):
         # populates the schema before the main container's LoadFromDB runs.
         migrate = k8s.Container(
             name="migrate",
-            image=image,
+            image=migrate_image,
             image_pull_policy=pull,
             security_context=hardened,
             command=["migrate"],
@@ -373,18 +386,26 @@ class Tripbot(Construct):
                 },
                 limits={"memory": k8s.Quantity.from_string("1Gi")},
             ),
-            # The album background-audio bed reads its track list from here.
-            volume_mounts=(
-                [
-                    k8s.VolumeMount(
-                        name="music-index",
-                        mount_path=MUSIC_INDEX_MOUNT_PATH,
-                        read_only=True,
-                    )
-                ]
-                if env.music_share
-                else None
-            ),
+            # The album bed reads its track list, and the radio bed its
+            # stations, from these.
+            volume_mounts=[
+                k8s.VolumeMount(
+                    name="radio-stations",
+                    mount_path=RADIO_MOUNT_PATH,
+                    read_only=True,
+                ),
+                *(
+                    [
+                        k8s.VolumeMount(
+                            name="music-index",
+                            mount_path=MUSIC_INDEX_MOUNT_PATH,
+                            read_only=True,
+                        )
+                    ]
+                    if env.music_share
+                    else []
+                ),
+            ],
         )
 
         # Optional, and created out of band by bin/stage-streambeats rather than
@@ -402,7 +423,13 @@ class Tripbot(Construct):
                 )
             ]
             if env.music_share
-            else None
+            else []
+        )
+        radio_volume = k8s.Volume(
+            name="radio-stations",
+            secret=k8s.SecretVolumeSource(
+                secret_name=RADIO_STATIONS_SECRET, optional=True
+            ),
         )
 
         k8s.KubeDeployment(
@@ -414,6 +441,10 @@ class Tripbot(Construct):
                 # Argo ignores .spec.replicas so the scale sticks (infra argocd
                 # ignore_replicas). Replica count is runtime-owned, not git-owned.
                 replicas=0,
+                # Never two pods at once: lifetime miles are saved as an
+                # absolute value from each pod's in-memory copy, so the last
+                # writer of an overlapping pair erases the other's accrual.
+                strategy=k8s.DeploymentStrategy(type="Recreate"),
                 selector=k8s.LabelSelector(match_labels=sel),
                 template=k8s.PodTemplateSpec(
                     metadata=k8s.ObjectMeta(
@@ -441,7 +472,7 @@ class Tripbot(Construct):
                         ),
                         init_containers=[migrate],
                         containers=[container],
-                        volumes=music_volumes,
+                        volumes=[radio_volume, *music_volumes],
                     ),
                 ),
             ),
@@ -471,6 +502,15 @@ class Tripbot(Construct):
                     )
                 ],
             ),
+        )
+
+        emit_http_ingress_policy(
+            self,
+            name=name,
+            namespace=env.namespace,
+            labels=labels,
+            selector=sel,
+            port=_PORTS.port("tripbot_http"),
         )
 
 
@@ -592,7 +632,8 @@ def _emit_app_external_secrets(scope, ns, labels, *, maps: bool):
             creation_policy="Owner",
             extract=sm,
         )
-    # discord alerts + bot-token: one parameter → one materialized key.
+    # discord alerts + bot-token + radio stations: one parameter → one
+    # materialized key.
     for id_, name, sm, key in [
         (
             "discord-alerts-external-secret",
@@ -605,6 +646,12 @@ def _emit_app_external_secrets(scope, ns, labels, *, maps: bool):
             "tripbot-discord-bot-token",
             "/k8s/tripbot/discord-bot-token",
             "DISCORD_BOT_TOKEN",
+        ),
+        (
+            "radio-stations-external-secret",
+            RADIO_STATIONS_SECRET,
+            "/k8s/tripbot/radio-stations",
+            "stations.json",
         ),
     ]:
         eso.external_secret(
@@ -636,7 +683,7 @@ def seed(scope: Construct, env: EnvConfig) -> None:
     ns = env.namespace or None
     local = env.secret_source == "local"
     db_secret = LOCAL_DB_SECRET if local else DB_SECRET_NAME
-    image = f"{IMAGE}:{env.tag_for('tripbot')}"
+    image = f"{MIGRATE_IMAGE}:{env.tag_for('tripbot')}"
     pull = env.pull_policy_for("tripbot")
     db_env = [
         k8s.EnvFromSource(

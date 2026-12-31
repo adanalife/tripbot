@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
 	"github.com/adanalife/tripbot/pkg/gateway"
@@ -54,12 +56,28 @@ func TestConnectViaGatewayInstallsThePlatformsClient(t *testing.T) {
 
 			// Every platform's outbound goes through the console mirror, or the
 			// admin console stops seeing what the bot says.
-			mirror, ok := a.Chat.(consoleMirror)
+			// A platform that can post sends through the paced queue, which
+			// wraps the mirror.
+			chat := a.Chat
+			q, queued := chat.(*sendQueue)
+			if queued != tt.wantPost {
+				t.Fatalf("Chat = %T on a platform with wantPost=%v", a.Chat, tt.wantPost)
+			}
+			if queued {
+				chat = q.inner
+			}
+			mirror, ok := chat.(consoleMirror)
 			if !ok {
-				t.Fatalf("Chat = %T, want consoleMirror", a.Chat)
+				t.Fatalf("Chat = %T, want consoleMirror", chat)
 			}
 			if mirror.platform != tt.platform {
 				t.Errorf("mirror platform = %q, want %q", mirror.platform, tt.platform)
+			}
+
+			// A platform that can't post is the one whose command answers need
+			// the reply overlay; one that can would show every answer twice.
+			if a.repliesOnScreen == tt.wantPost {
+				t.Errorf("repliesOnScreen = %v on a platform with wantPost=%v", a.repliesOnScreen, tt.wantPost)
 			}
 
 			switch inner := mirror.inner.(type) {
@@ -174,5 +192,53 @@ func TestSayLogsPlatformStatesBelowError(t *testing.T) {
 				t.Errorf("logged at error = %v, want %v; log = %q", gotError, tt.wantError, buf.String())
 			}
 		})
+	}
+}
+
+// A send the platform throttles is not dropped: it goes out again once the
+// gateway's Retry-After has passed, with the same text and reply target.
+func TestGatewayChatRetriesAThrottledSendOnce(t *testing.T) {
+	type sent struct{ Text, ReplyTo string }
+	var got []sent
+	var at []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Text    string `json:"text"`
+			ReplyTo string `json:"reply_to"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, sent{body.Text, body.ReplyTo})
+		at = append(at, time.Now())
+		if len(got) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
+
+	gatewayChat{client: gateway.New(srv.URL), platform: platformTwitch}.Reply("parent", "answer")
+
+	if want := []sent{{"answer", "parent"}, {"answer", "parent"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("sends = %v, want %v", got, want)
+	}
+	if gap := at[1].Sub(at[0]); gap < time.Second {
+		t.Errorf("retried after %s, want the gateway's 1s", gap)
+	}
+}
+
+// A second throttle ends it: one retry, then the line is dropped.
+func TestGatewayChatGivesUpAfterOneRetry(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	gatewayChat{client: gateway.New(srv.URL), platform: platformTwitch}.Say("hello")
+
+	if calls != 2 {
+		t.Errorf("sends = %d, want 2", calls)
 	}
 }

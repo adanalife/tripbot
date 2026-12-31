@@ -5,10 +5,15 @@ import (
 	"database/sql"
 	"fmt"
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/adanalife/tripbot/pkg/database/testdb"
+	playoutClient "github.com/adanalife/tripbot/pkg/playout-client"
 	"github.com/adanalife/tripbot/pkg/viewstats"
 	"gorm.io/gorm"
 )
@@ -78,7 +83,7 @@ func airingPlayer(t *testing.T, vid Video, at time.Duration) *Player {
 }
 
 func (p *Player) show(vid Video, at time.Duration) {
-	p.CurrentlyPlaying = vid
+	p.playing = vid
 	p.timeStarted = time.Now().Add(-at)
 }
 
@@ -227,6 +232,42 @@ func TestPlayer_GetCurrentlyPlaying_FirstCall_FlaggedShowsGPS(t *testing.T) {
 	}
 }
 
+// A clip change read while the database is failing keeps the previous clip and
+// is read again on the next tick, rather than announcing an empty Video for the
+// length of the clip.
+func TestPlayer_GetCurrentlyPlaying_AFailedLoadIsRetriedNextTick(t *testing.T) {
+	db := testdb.New(t)
+	playoutCurrent := "2018_0514_224801_013.MP4"
+	p := NewPlayer(testConf, &recordingOnscreens{}, fakePlayoutServer(t, &playoutCurrent))
+	first := insertVideo(t, db, Video{Slug: "2018_0514_224801_013", Flagged: true, CoordSource: CoordSourceMissing})
+	second := insertVideo(t, db, Video{Slug: "2018_0514_225101_014", Flagged: true, CoordSource: CoordSourceMissing})
+	p.GetCurrentlyPlaying(context.Background())
+
+	// The next clip starts while every statement fails: the missing table
+	// errors the read, which aborts the transaction under the create.
+	playoutCurrent = "2018_0514_225101_014.MP4"
+	for _, stmt := range []string{"SAVEPOINT outage", "ALTER TABLE videos RENAME TO videos_away"} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	p.GetCurrentlyPlaying(context.Background())
+	if err := db.Exec("ROLLBACK TO SAVEPOINT outage").Error; err != nil {
+		t.Fatalf("end the outage: %v", err)
+	}
+	if got := p.Current().ID; got != first.ID {
+		t.Errorf("Current().ID during the outage = %d, want the previous clip %d", got, first.ID)
+	}
+
+	p.GetCurrentlyPlaying(context.Background())
+	if got := p.Current().ID; got != second.ID {
+		t.Errorf("Current().ID after the outage = %d, want the new clip %d", got, second.ID)
+	}
+	if n := playCount(t, db, second.ID); n != 1 {
+		t.Errorf("video_plays rows for the new clip = %d, want 1", n)
+	}
+}
+
 func TestPlayer_GetCurrentlyPlaying_FirstCall_NotFlaggedHidesGPS(t *testing.T) {
 	db := testdb.New(t)
 	rec := &recordingOnscreens{}
@@ -279,6 +320,50 @@ func TestPlayer_GetCurrentlyPlaying_SameVidIsNoop(t *testing.T) {
 	}
 	if n := playCount(t, db, vid.ID); n != 1 {
 		t.Errorf("video_plays rows for video %d = %d, want 1 (the no-op call recorded a play)", vid.ID, n)
+	}
+}
+
+// A failed playout poll says nothing about what is on screen: the same clip on
+// either side of it is no switch — no new play, no overlay toggle, no stopwatch
+// reset.
+func TestPlayer_GetCurrentlyPlaying_FailedPollIsNotASwitch(t *testing.T) {
+	db := testdb.New(t)
+	rec := &recordingOnscreens{}
+	current := "2018_0514_224801_013.MP4"
+	fail := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail {
+			http.Error(w, "playout down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(current))
+	}))
+	t.Cleanup(srv.Close)
+	p := NewPlayer(testConf, rec, playoutClient.New(strings.TrimPrefix(srv.URL, "http://"), nil, "test", "twitch"))
+
+	vid := insertVideo(t, db, Video{Slug: "2018_0514_224801_013", State: "Nevada", Lat: 39.5, Lng: -119.8})
+
+	p.GetCurrentlyPlaying(context.Background())
+	started := p.timeStarted
+	time.Sleep(2 * time.Millisecond)
+
+	fail = true
+	p.GetCurrentlyPlaying(context.Background())
+	if p.Current().ID != vid.ID {
+		t.Errorf("Current().ID after a failed poll = %d, want %d", p.Current().ID, vid.ID)
+	}
+
+	fail = false
+	p.GetCurrentlyPlaying(context.Background())
+
+	if p.timeStarted != started {
+		t.Error("timeStarted reset across a failed poll")
+	}
+	if len(rec.calls) != 1 {
+		t.Errorf("overlay calls = %v, want only the first transition's", rec.calls)
+	}
+	if n := playCount(t, db, vid.ID); n != 1 {
+		t.Errorf("video_plays rows for video %d = %d, want 1", vid.ID, n)
 	}
 }
 
@@ -404,10 +489,41 @@ func TestSwitchCause(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := &Player{preVid: tt.preVid, CurrentlyPlaying: tt.cur}
-			if got := p.switchCause(tt.prev); got != tt.want {
+			p := &Player{preVid: tt.preVid}
+			if got := p.switchCause(tt.prev, tt.cur); got != tt.want {
 				t.Errorf("switchCause = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// The cron polls while chat commands both poll and read the clip on screen.
+// Under -race this fails if the Player's state loses its locks.
+func TestPlayer_ConcurrentPollAndRead(t *testing.T) {
+	db := testdb.New(t)
+	playoutCurrent := "2019_0615_183000_001.MP4"
+	p := NewPlayer(testConf, &recordingOnscreens{}, fakePlayoutServer(t, &playoutCurrent))
+	insertVideo(t, db, Video{Slug: "2019_0615_183000_001", State: "Oregon", Lat: 45.5, Lng: -122.6})
+
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for _, fn := range []func(){
+		func() { p.GetCurrentlyPlaying(ctx) },
+		func() { p.GetCurrentlyPlaying(ctx) },
+		func() { _ = p.Current() },
+		func() { _ = p.CurrentProgress() },
+		func() { _, _ = p.Playhead(ctx) },
+		func() { p.EmitCurrentVideo(ctx) },
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn()
+		}()
+	}
+	wg.Wait()
+
+	if got := p.Current().Slug; got != "2019_0615_183000_001" {
+		t.Errorf("Current().Slug = %q, want the polled clip", got)
 	}
 }

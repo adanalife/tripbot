@@ -7,14 +7,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
+	"github.com/adanalife/tripbot/pkg/database"
 	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/scoreboards"
 	"github.com/adanalife/tripbot/pkg/viewstats"
 	"github.com/google/uuid"
 	"github.com/hako/durafmt"
+	"github.com/lib/pq"
 )
 
 // Sessions tracks the users currently logged in to one platform's chat plus
@@ -122,25 +125,36 @@ func (s *Sessions) UpdateSession(ctx context.Context) {
 	loggedIn := s.sessionSnapshot()
 
 	// log out the people who aren't present
-	for username, user := range loggedIn {
-		if _, ok := currentChatters[username]; ok {
-			// they're logged in and a current chatter, do nothing
-			continue
+	var departed []string
+	for username := range loggedIn {
+		if _, ok := currentChatters[username]; !ok {
+			departed = append(departed, username)
 		}
-		// they're logged in and NOT a current chatter, so log them out
-		s.logout(ctx, user)
 	}
+	s.logoutAll(ctx, departed)
 
 	// log in the chatters missing from the session, so the work scales with
 	// the number of arrivals rather than with the size of the audience.
-	// LoginIfNecessary still re-checks under mu, covering anyone an inbound
-	// message logged in since the snapshot.
+	var arrived []string
 	for chatter := range currentChatters {
-		if _, ok := loggedIn[chatter]; ok {
-			continue
+		if _, ok := loggedIn[chatter]; !ok {
+			arrived = append(arrived, chatter)
 		}
-		s.LoginIfNecessary(ctx, chatter)
 	}
+	s.loginAll(ctx, arrived)
+}
+
+// SampleAudience records how many people are watching on an instance that
+// tracks no chatters, so its platform has a viewer series beside Twitch's. A
+// tick with no reading writes nothing: a platform whose gateway reports no
+// viewer count would otherwise fill the table with rows that say nothing.
+func (s *Sessions) SampleAudience(ctx context.Context) {
+	s.source.UpdateAudience()
+	audience := s.source.Audience()
+	if !audience.Reported {
+		return
+	}
+	viewstats.RecordAudience(ctx, s.cfg, audience, s.currentVideoID(), s.chatMessages())
 }
 
 // LoginIfNecessary checks the list of currently-logged in users and will
@@ -169,9 +183,7 @@ func (s *Sessions) RecordPlatformUserID(ctx context.Context, u User, platformUse
 
 // LogoutIfNecessary will log out the user if it finds them in the session
 func (s *Sessions) LogoutIfNecessary(ctx context.Context, username string) {
-	if user, ok := s.get(username); ok {
-		s.logout(ctx, user)
-	}
+	s.logout(ctx, username)
 }
 
 // get returns a copy of the logged-in User for username, if present. It takes
@@ -249,51 +261,168 @@ func (s *Sessions) login(ctx context.Context, username string) User {
 	return user
 }
 
+// sessionBatch bounds how many viewers one batched statement carries.
+const sessionBatch = 1000
+
+// loginAll is login for everyone a reconcile tick found arriving, in two
+// statements per sessionBatch viewers instead of three to five per viewer: a
+// raid or a front page lands thousands of arrivals in one tick, and serial
+// logins outlast the tick's interval.
+//
+// One row Postgres refuses fails its whole statement, so a name the username
+// column cannot hold is dropped before the batch is built. A batch that
+// fails anyway logs nobody in, and the next tick retries it.
+func (s *Sessions) loginAll(ctx context.Context, usernames []string) {
+	usernames = slices.DeleteFunc(usernames, func(name string) bool { return !storable(name) })
+	for chunk := range slices.Chunk(usernames, sessionBatch) {
+		now := time.Now()
+		var arrived []User
+		// A new row opens at two visits because create() opens with one and
+		// login() counts this one on top.
+		err := database.GormDB().WithContext(ctx).Raw(`
+			INSERT INTO users (username, platform, num_visits, first_seen, last_seen, date_created)
+			SELECT name, ?, 2, ?, ?, ? FROM unnest(?::text[]) AS name
+			ON CONFLICT (platform, username) DO UPDATE
+			SET num_visits = users.num_visits + 1, last_seen = EXCLUDED.last_seen
+			RETURNING *`,
+			s.cfg.Platform, now, now, now, pq.StringArray(chunk),
+		).Scan(&arrived).Error
+		if err != nil {
+			slog.ErrorContext(ctx, "error logging in arrivals", "err", err, "count", len(chunk))
+			continue
+		}
+
+		sessions := make([]events.Session, 0, len(arrived))
+		s.mu.Lock()
+		for i := range arrived {
+			user := &arrived[i]
+			if _, ok := s.loggedIn[user.Username]; ok {
+				// an inbound message logged them in since the tick's snapshot
+				continue
+			}
+			user.LoggedIn = now
+			user.sessionID = uuid.New()
+			user.lastCmd = now.AddDate(0, 0, -1)
+			user.lastLocation = now.AddDate(0, 0, -1)
+			s.loggedIn[user.Username] = user
+			sessions = append(sessions, events.Session{Username: user.Username, SessionID: user.sessionID})
+		}
+		s.mu.Unlock()
+
+		if err := events.Logins(ctx, s.cfg, sessions, s.airing()); err != nil {
+			slog.ErrorContext(ctx, "error creating login events", "err", err, "count", len(sessions))
+		}
+		slog.InfoContext(ctx, "logged in arrivals", "count", len(sessions))
+	}
+}
+
+// storable reports whether a chatter's name fits users.username: valid text
+// of at most 64 characters with no NUL.
+func storable(username string) bool {
+	return utf8.ValidString(username) && !strings.ContainsRune(username, 0) &&
+		utf8.RuneCountInString(username) <= 64
+}
+
 // logout removes the user from the list of currently-logged in users,
-// and updates the DB with their most up-to-date values
-func (s *Sessions) logout(ctx context.Context, u User) {
-	sessionMiles := s.sessionMiles(ctx, u)
+// and updates the DB with their most up-to-date values. It is a no-op for
+// anyone not logged in.
+func (s *Sessions) logout(ctx context.Context, username string) {
+	s.logoutAll(ctx, []string{username})
+}
 
-	// print logout message if they're human
-	if !u.IsBot {
-		loggedInDur := time.Since(u.LoggedIn)
-		slog.InfoContext(ctx, "logging out user",
-			"user", u.String(),
-			"duration", durafmt.ParseShort(loggedInDur).String(),
-			"session_miles", sessionMiles,
-		)
+// logoutAll logs out everyone named who is logged in, in three statements
+// per sessionBatch viewers — the users rows, the monthly scoreboard, the
+// logout events — however many leave at once.
+//
+// The session entries are claimed (copied and deleted under mu) before
+// anything is computed, which makes a logout safe against what runs beside
+// it: miles a checkpoint, gift or correction added before the claim are in
+// the copy, ones after it find no entry, and of two logouts racing for one
+// session (Shutdown against a reconcile tick) only the first closes it.
+func (s *Sessions) logoutAll(ctx context.Context, usernames []string) {
+	// a session that crossed 24h between checkpoints still reports it
+	for _, username := range usernames {
+		s.reportLongSession(ctx, username)
 	}
-
-	// update miles
-	u.Miles = s.CurrentMiles(ctx, u)
-	// update the last seen date
-	u.LastSeen = time.Now()
-	// store the user in the db
-	u.save(ctx)
-
-	// update the monthly scoreboard
-	u.AddToScore(ctx, scoreboards.CurrentMilesScoreboard(), sessionMiles)
-
-	// extra_miles_earned: the bonus portion of this session the events pairing
-	// can't see — community sub-grants received (sessionExtraMiles) plus the 5%
-	// subscriber bonus, computed the same way the live award was. Recorded at
-	// source; left NULL when zero (most sessions).
-	extra := float64(u.sessionExtraMiles)
-	if s.IsSubscriber(u) {
-		extra += float64(s.BonusMiles(u))
-	}
-	var extraMiles *float64
-	if extra > 0 {
-		extraMiles = &extra
-	}
-	if err := events.Logout(ctx, s.cfg, u.Username, u.sessionID, extraMiles, s.airing()); err != nil {
-		slog.ErrorContext(ctx, "error creating logout event", "err", err)
-	}
-
-	// remove them from the session
 	s.mu.Lock()
-	delete(s.loggedIn, u.Username)
+	claimed := make([]User, 0, len(usernames))
+	for _, username := range usernames {
+		if live, ok := s.loggedIn[username]; ok {
+			claimed = append(claimed, *live)
+			delete(s.loggedIn, username)
+		}
+	}
 	s.mu.Unlock()
+	if len(claimed) == 0 {
+		return
+	}
+
+	now := time.Now()
+	banked := make(map[int]float32, len(claimed))
+	sessions := make([]events.Session, len(claimed))
+	for i := range claimed {
+		u := &claimed[i]
+		sessionMiles := s.inFlightMiles(*u)
+
+		// print logout message if they're human
+		if !u.IsBot {
+			slog.InfoContext(ctx, "logging out user",
+				"username", u.Username,
+				"duration", durafmt.ParseShort(now.Sub(u.LoggedIn)).String(),
+				"session_miles", sessionMiles,
+			)
+		}
+
+		u.Miles += sessionMiles
+		u.LastSeen = now
+		banked[u.ID] = sessionMiles
+
+		// extra_miles_earned: the bonus portion of this session the events pairing
+		// can't see — community sub-grants received (sessionExtraMiles) plus the 5%
+		// subscriber bonus, computed the same way the live award was. Recorded at
+		// source; left NULL when zero (most sessions).
+		extra := float64(u.sessionExtraMiles)
+		if s.IsSubscriber(*u) {
+			extra += float64(s.sessionBonus(*u))
+		}
+		sessions[i] = events.Session{Username: u.Username, SessionID: u.sessionID}
+		if extra > 0 {
+			sessions[i].ExtraMiles = &extra
+		}
+	}
+
+	saveAll(ctx, claimed)
+	// AddToScores logs its own failure.
+	_ = scoreboards.AddToScores(ctx, s.cfg.Platform, scoreboards.CurrentMilesScoreboard(), banked)
+	if err := events.Logouts(ctx, s.cfg, sessions, s.airing()); err != nil {
+		slog.ErrorContext(ctx, "error creating logout events", "err", err, "count", len(sessions))
+	}
+}
+
+// saveAll is save for many users: the same four columns, one statement per
+// sessionBatch users.
+func saveAll(ctx context.Context, users []User) {
+	for chunk := range slices.Chunk(users, sessionBatch) {
+		ids := make([]int64, len(chunk))
+		lastSeen := make([]time.Time, len(chunk))
+		visits := make([]int64, len(chunk))
+		miles := make([]float32, len(chunk))
+		isBot := make([]bool, len(chunk))
+		for i, u := range chunk {
+			ids[i], lastSeen[i], visits[i], miles[i], isBot[i] = int64(u.ID), u.LastSeen, int64(u.NumVisits), u.Miles, u.IsBot
+		}
+		err := database.GormDB().WithContext(ctx).Exec(`
+			UPDATE users
+			SET last_seen = v.last_seen, num_visits = v.num_visits, miles = v.miles, is_bot = v.is_bot
+			FROM unnest(?::int[], ?::timestamptz[], ?::int[], ?::real[], ?::bool[])
+				AS v(id, last_seen, num_visits, miles, is_bot)
+			WHERE users.id = v.id`,
+			pq.Int64Array(ids), pq.Array(lastSeen), pq.Int64Array(visits), pq.Float32Array(miles), pq.BoolArray(isBot),
+		).Error
+		if err != nil {
+			slog.ErrorContext(ctx, "error saving users", "err", err, "count", len(chunk))
+		}
+	}
 }
 
 // CheckpointMiles banks every logged-in user's in-flight session miles — into
@@ -303,47 +432,62 @@ func (s *Sessions) logout(ctx context.Context, u User) {
 // discards all of it and the !miles reply reads backwards. Runs on a cron, so
 // a crash costs one interval instead of the whole session.
 func (s *Sessions) CheckpointMiles(ctx context.Context) {
-	// The snapshot carries each User, so the pass costs no per-user lookup.
-	// sessionMiles reads the banked figure from the live session either way,
-	// and returns 0 for anyone who logged out since — which the check below
-	// already skips.
-	for _, user := range s.sessionSnapshot() {
-		username := user.Username
-		miles := s.sessionMiles(ctx, user)
-		if miles <= 0 {
-			continue
+	// Price each session from a snapshot, so the chatter-source reads the
+	// subscriber bonus makes stay outside mu.
+	snapshot := s.sessionSnapshot()
+	inFlight := make(map[string]float32, len(snapshot))
+	for username, user := range snapshot {
+		s.reportLongSession(ctx, username)
+		if miles := s.inFlightMiles(user); miles > 0 {
+			inFlight[username] = miles
 		}
-		// Bank the miles first, then credit them: a failed write leaves them
-		// in flight for the next tick rather than dropping them on the floor.
-		// The DB work stays outside mu.
-		var updated User
-		s.mu.Lock()
-		live, stillHere := s.loggedIn[username]
-		if stillHere {
-			live.Miles += miles
-			live.milesCheckpointed += miles
-			updated = *live
-		}
-		s.mu.Unlock()
-		if !stillHere {
+	}
+
+	// Bank the miles in memory first, then write them, so the DB work stays
+	// outside mu. users.miles is written as a total, so a failed save is made
+	// good by the next one. The scoreboard write is an increment and is not
+	// retried: a failed tick costs each viewer that interval's miles on the
+	// monthly board.
+	banked := make(map[int]float32, len(inFlight))
+	updated := make([]User, 0, len(inFlight))
+	s.mu.Lock()
+	for username, miles := range inFlight {
+		live, ok := s.loggedIn[username]
+		if !ok || live.sessionID != snapshot[username].sessionID {
 			// logged out mid-checkpoint, which banked the miles itself
 			continue
 		}
-		updated.save(ctx)
-		updated.AddToScore(ctx, scoreboards.CurrentMilesScoreboard(), miles)
+		live.Miles += miles
+		live.milesCheckpointed += miles
+		banked[live.ID] = miles
+		updated = append(updated, *live)
 	}
+	s.mu.Unlock()
+
+	saveAll(ctx, updated)
+	// AddToScores logs its own failure.
+	_ = scoreboards.AddToScores(ctx, s.cfg.Platform, scoreboards.CurrentMilesScoreboard(), banked)
 }
 
-// milesCheckpointed reports how much of username's session accrual is already
-// banked in the DB, or 0 for anyone not in the session. Takes mu; callers must
-// not already hold it.
-func (s *Sessions) milesCheckpointed(username string) float32 {
+// reportLongSession writes the session_over_24h event the first time username's
+// session reaches longSessionDuration. Known bots are skipped: they sit in
+// chat around the clock by design.
+func (s *Sessions) reportLongSession(ctx context.Context, username string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if live, ok := s.loggedIn[username]; ok {
-		return live.milesCheckpointed
+	live, ok := s.loggedIn[username]
+	due := ok && !live.IsBot && !live.longSessionReported && time.Since(live.LoggedIn) >= longSessionDuration
+	var sessionID uuid.UUID
+	if due {
+		live.longSessionReported = true
+		sessionID = live.sessionID
 	}
-	return 0.0
+	s.mu.Unlock()
+	if !due {
+		return
+	}
+	if err := events.SessionOver24h(ctx, s.cfg, username, sessionID); err != nil {
+		slog.ErrorContext(ctx, "error creating session_over_24h event", "err", err, "username", username)
+	}
 }
 
 // isLoggedIn checks if the user is currently logged in
@@ -354,10 +498,10 @@ func (s *Sessions) isLoggedIn(username string) bool {
 
 // Shutdown loops through all of the logged-in users and logs them out
 func (s *Sessions) Shutdown(ctx context.Context) {
-	snapshot := s.sessionSnapshot()
-	for _, user := range snapshot {
-		s.logout(ctx, user)
-	}
+	s.mu.Lock()
+	usernames := s.sortedUsernameList()
+	s.mu.Unlock()
+	s.logoutAll(ctx, usernames)
 }
 
 // GiveEveryoneMiles gives all logged-in users miles
@@ -376,7 +520,9 @@ func (s *Sessions) GiveEveryoneMiles(gift float32) {
 // persists it immediately, to both places a viewer sees their miles: the
 // lifetime total and the current monthly scoreboard. If they're logged in, the
 // live session copy is adjusted so logout doesn't clobber the correction.
-// Returns the new lifetime total. The delta is deliberately NOT added to
+// Returns the new lifetime total and the delta actually applied to it: a
+// clawback larger than the lifetime balance removes exactly the balance, so
+// the total never goes below zero. The delta is deliberately NOT added to
 // sessionExtraMiles — the caller logs a separate correction event carrying it,
 // and doing both would double-count.
 //
@@ -389,11 +535,12 @@ func (s *Sessions) GiveEveryoneMiles(gift float32) {
 // meaningless, so callers must neither report it nor record a correction event
 // for it. events is append-only, so an event without the matching users write
 // is a permanent divergence in the rollups.
-func (s *Sessions) CorrectMiles(ctx context.Context, username string, delta float32) (float32, error) {
+func (s *Sessions) CorrectMiles(ctx context.Context, username string, delta float32) (total, applied float32, err error) {
 	s.mu.Lock()
 	live, ok := s.loggedIn[username]
 	var updated User
 	if ok {
+		delta = clampClawback(live.Miles, delta)
 		live.Miles += delta
 		updated = *live
 	}
@@ -404,18 +551,30 @@ func (s *Sessions) CorrectMiles(ctx context.Context, username string, delta floa
 		// it if this write hits a transient failure.
 		updated.save(ctx)
 		s.correctMonthly(ctx, updated, delta)
-		return updated.Miles, nil
+		return updated.Miles, delta, nil
 	}
 	u, err := FindOrCreate(ctx, s.cfg.Platform, username)
 	if err != nil {
 		// save() refuses an ID-less user, so there is no total to report: the
 		// correction is dropped rather than half-applied.
-		return 0, err
+		return 0, 0, err
 	}
+	delta = clampClawback(u.Miles, delta)
 	u.Miles += delta
 	u.save(ctx)
 	s.correctMonthly(ctx, u, delta)
-	return u.Miles, nil
+	return u.Miles, delta, nil
+}
+
+// clampClawback limits a negative delta to the balance it comes out of, so a
+// clawback can empty a balance but never take it below zero. A balance already
+// at or below zero gives nothing back: clamping against it would turn the
+// clawback into a credit.
+func clampClawback(balance, delta float32) float32 {
+	if delta >= 0 {
+		return delta
+	}
+	return max(delta, -max(balance, 0))
 }
 
 // correctMonthly applies a correction's delta to the current monthly
@@ -527,4 +686,19 @@ func (s *Sessions) LoggedInCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.loggedIn)
+}
+
+// LoggedInHumans returns the usernames of everyone currently in chat,
+// excluding bots.
+func (s *Sessions) LoggedInHumans() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names := make([]string, 0, len(s.loggedIn))
+	for name, u := range s.loggedIn {
+		if u.IsBot {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
 }

@@ -4,7 +4,7 @@
 // first consumer. Every emit is fire-and-forget; when NATS is unconfigured
 // (natsclient.Conn() is nil) each emit is a silent no-op.
 //
-// This is deliberately distinct from two neighbours:
+// This is deliberately distinct from two neighbors:
 //   - pkg/events — the Postgres-backed append-only session log (login/logout
 //     rows). That's durable state; this is ephemeral pub/sub.
 //   - onscreens *commands* (ShowMiddleText, ShowTimewarp, …) — imperatives aimed at
@@ -136,12 +136,18 @@ type ChatMessage struct {
 	// the rest of Twitch's list. Empty for an ordinary line, the bot's own
 	// sends, and every other platform.
 	MessageType string `json:"message_type,omitempty"`
-	// Color is the name colour the sender picked on their platform, as
+	// Color is the name color the sender picked on their platform, as
 	// "#RRGGBB". Empty for a chatter who never picked one, the bot's own
 	// sends, and every platform that has no such setting — a renderer then
 	// falls back to its own palette.
-	Color     string `json:"color,omitempty"`
-	EmittedAt string `json:"emitted_at"`
+	Color string `json:"color,omitempty"`
+	// VideoID, VideoFile and VideoTsSec are the clip on screen when the line
+	// was said, and how far into it — what a reader needs to see what the
+	// chatter saw. Empty when the writing instance had no playhead.
+	VideoID    int      `json:"video_id,omitempty"`
+	VideoFile  string   `json:"video_file,omitempty"`
+	VideoTsSec *float64 `json:"video_ts_sec,omitempty"`
+	EmittedAt  string   `json:"emitted_at"`
 }
 
 // ChatReply is the parent of a threaded chat line. ParentMessageID is the
@@ -237,7 +243,7 @@ type VideoChanged struct {
 	Lat      float64 `json:"lat"` // GPS of the clip; 0/0 + Flagged means no fix
 	Lng      float64 `json:"lng"`
 	// Heading is the direction of travel at the playhead in degrees clockwise
-	// from north, and SpeedMPS the ground speed in metres per second, both
+	// from north, and SpeedMPS the ground speed in meters per second, both
 	// read off the clip's per-moment coordinate track. Heading is absent when
 	// the van is stopped or the clip has no track; SpeedMPS is absent only
 	// without a track, so a stopped van reports 0 with no heading.
@@ -268,7 +274,7 @@ type AuthAccount struct {
 	Account   string `json:"account"`              // "bot" | "broadcaster" | "youtube" — the consent account selector
 	LoginAs   string `json:"login_as,omitempty"`   // the exact platform username/channel to sign in as
 	ExpiresAt string `json:"expires_at,omitempty"` // RFC3339Nano UTC; empty when unknown (missing token, or auto-refreshed)
-	Reason    string `json:"reason,omitempty"`     // "" healthy, else "missing" | "expired"
+	Reason    string `json:"reason,omitempty"`     // "" healthy, else "missing" | "expired" | "missing_scope: <scopes>"
 }
 
 // AuthStatus is the wire format for tripbot.<env>.auth.status.<platform> — a
@@ -385,9 +391,11 @@ func EmitYoutubeBroadcast(ctx context.Context, env, videoID, privacy string, liv
 // empty when Reachable is false — the instance has no live connection to OBS
 // and therefore no state to report, which is not the same as a stopped stream.
 //
-// Published on change rather than on every read: it is a last-value cache
+// Published on every read (each poll tick), not only on change, so EmittedAt is
+// the freshness of the answer: a subscriber tells a steady stream from a
+// snapshot left behind by an instance that died. It is a last-value cache
 // (TRIPBOT_OBS, MaxMsgsPerSubject=1), so a fresh subscriber replays the current
-// state and then sees only transitions.
+// state and then sees every read, most of them repeating it.
 type OBSStream struct {
 	Platform  string `json:"platform"`
 	State     string `json:"state,omitempty"`
@@ -476,12 +484,12 @@ func LastEgressState(ctx context.Context, js jetstream.JetStream, env, platform 
 // AudioBed is the wire format for tripbot.<env>.audio.bed.<platform> — one
 // platform instance's background-audio bed, as its bed store holds it. Bed is
 // the selection and Playing what is audible; they differ only while the audio
-// watchdog has a fallback standing in for SomaFM. Track is the album track's
-// title and is empty on SomaFM, whose song comes from SomaFM's feed through GET
+// watchdog has a fallback standing in for the radio. Track is the fallback album track's
+// title and is empty on the radio, whose song comes from the station's metadata through GET
 // /api/audio rather than from the store.
 //
-// The option lists (stations, voicings, albums) are deliberately absent: they
-// change on a deploy or a new album on the share, not on a click, and GET
+// The option lists (stations, voicings) are deliberately absent: they change
+// on a deploy, not on a click, and GET
 // /api/audio still serves them.
 type AudioBed struct {
 	Platform     string          `json:"platform"`
@@ -489,10 +497,8 @@ type AudioBed struct {
 	Playing      string          `json:"playing"`
 	Station      string          `json:"station"`
 	Voicing      string          `json:"voicing"`
-	Album        string          `json:"album,omitempty"`
 	PlayingAlbum string          `json:"playing_album,omitempty"`
 	Track        string          `json:"track,omitempty"`
-	Shuffle      bool            `json:"shuffle"`
 	Pending      *AudioBedSwitch `json:"pending,omitempty"`
 	EmittedAt    string          `json:"emitted_at"`
 }
@@ -504,7 +510,6 @@ type AudioBed struct {
 type AudioBedSwitch struct {
 	Bed     string `json:"bed"`
 	Station string `json:"station,omitempty"`
-	Album   string `json:"album,omitempty"`
 	Voicing string `json:"voicing,omitempty"`
 	At      string `json:"at"`
 }
@@ -615,46 +620,86 @@ type ChatMode struct {
 	EmittedAt       string `json:"emitted_at"`
 }
 
-// ChatModeSubject returns the publish subject for one platform's chat mode.
-// Per-platform so TRIPBOT_CHAT_MODE retains a last value per platform.
-func ChatModeSubject(env, platform string) string {
-	return subject(env, "chat", "mode") + "." + platform
-}
-
 // ChatModeWildcard returns the subscribe pattern covering every platform's chat
 // mode in env.
 func ChatModeWildcard(env string) string { return subject(env, "chat", "mode") + ".*" }
 
+// --- chat.held --------------------------------------------------------------
+
+// ChatHeld is the wire format for tripbot.<env>.chat.held.<platform> — every
+// chat message AutoMod is holding for a moderator's ruling, as the gateway last
+// saw them. Twitch has no read of the held queue, so the gateway follows
+// automod.message.hold and automod.message.update and publishes the whole list
+// on each change; the stream retains it, so a client that connects after a hold
+// still sees it. Held is empty, not absent, once the queue clears.
+//
+// platform-gateway is the only publisher, so there is no Emit helper here.
+type ChatHeld struct {
+	Platform  string        `json:"platform"`
+	Held      []HeldMessage `json:"held"`
+	EmittedAt string        `json:"emitted_at"`
+}
+
+// HeldMessage is one message in ChatHeld. Category and Level are AutoMod's
+// reason for holding it (e.g. "swearing", 1–4).
+type HeldMessage struct {
+	MessageID string `json:"message_id"`
+	Author    string `json:"author"`
+	AuthorID  string `json:"author_id"`
+	Text      string `json:"text"`
+	Category  string `json:"category"`
+	Level     int    `json:"level"`
+	HeldAt    string `json:"held_at"`
+}
+
+// ChatHeldWildcard returns the subscribe pattern covering every platform's held
+// queue in env.
+func ChatHeldWildcard(env string) string { return subject(env, "chat", "held") + ".*" }
+
 // --- chat.subscriber --------------------------------------------------------
 
 // SubscriberEvent is the wire format for tripbot.<env>.chat.subscriber — a
-// notable community event (new follow, new sub, gifted subs, or a resub with a
-// message) the console surfaces in its chat panel: a distinctly-styled inline
+// notable community event (new follow, new sub, gifted subs, a resub with a
+// message, a raid, or a shared watch streak) the console surfaces in its chat panel: a distinctly-styled inline
 // line for every kind, plus a large celebratory banner for the sub kinds. Kind
 // selects the treatment and which of the optional fields carry meaning:
 //
-//	follow → username
+//	follow → username, and the follower's profile when the platform gave one:
+//	         followers, account_created_at, broadcaster_type
+//	         and their history on this channel when they have one:
+//	         miles, guesses, guesses_correct
 //	sub    → username, tier
 //	gift   → username (the gifter, or "" when is_anonymous), tier, gift_count
 //	resub  → username, tier, months (cumulative), streak, message
+//	raid   → username (the raiding channel)
+//	watch_streak → username, streak (consecutive broadcasts watched), message
 //
 // Emitted core (not streamed): these are live-only "don't miss it" moments —
 // there's nothing to replay for a viewer who wasn't watching, and the console
 // deliberately never re-animates a past event on reload.
 type SubscriberEvent struct {
-	// Platform is the streaming platform the event came from ("twitch"); empty
-	// on events emitted before the tag existed. Only Twitch has an EventSub
-	// source today, but the tag keeps the console's per-platform filter honest.
+	// Platform is the streaming platform the event came from; empty on events
+	// emitted before the tag existed. Twitch's kinds all arrive from EventSub;
+	// the other platforms send only follows, found by the follower diff.
 	Platform    string `json:"platform,omitempty"`
-	Kind        string `json:"kind"`     // "follow" | "sub" | "gift" | "resub"
+	Kind        string `json:"kind"`     // "follow" | "sub" | "gift" | "resub" | "raid" | "watch_streak"
 	Username    string `json:"username"` // the actor; "" for an anonymous gifter
 	Tier        string `json:"tier,omitempty"`
 	Months      int    `json:"months,omitempty"`       // cumulative months (resub)
-	Streak      int    `json:"streak,omitempty"`       // consecutive months (resub); 0 when the subscriber hides it
+	Streak      int    `json:"streak,omitempty"`       // consecutive months (resub), 0 when the subscriber hides it; consecutive broadcasts (watch_streak)
 	GiftCount   int    `json:"gift_count,omitempty"`   // subs gifted in this event (gift)
 	IsAnonymous bool   `json:"is_anonymous,omitempty"` // anonymous gifter (gift)
-	Message     string `json:"message,omitempty"`      // resub message text (resub)
-	EmittedAt   string `json:"emitted_at"`
+	Message     string `json:"message,omitempty"`      // the text the viewer shared with it (resub, watch_streak)
+	// Followers is how many accounts follow the actor's own channel (follow).
+	// A pointer because zero is an answer: nil means the profile wasn't read.
+	Followers        *int    `json:"followers,omitempty"`
+	AccountCreatedAt string  `json:"account_created_at,omitempty"` // RFC 3339; when the actor's account was made (follow)
+	BroadcasterType  string  `json:"broadcaster_type,omitempty"`   // "affiliate" | "partner"; empty for an ordinary account (follow)
+	AvatarURL        string  `json:"avatar_url,omitempty"`         // the actor's profile picture (follow)
+	Miles            float32 `json:"miles,omitempty"`              // the actor's lifetime miles on this channel (follow)
+	Guesses          int64   `json:"guesses,omitempty"`            // answerable state guesses the actor has made (follow)
+	GuessesCorrect   int64   `json:"guesses_correct,omitempty"`    // how many of Guesses were right (follow)
+	EmittedAt        string  `json:"emitted_at"`
 }
 
 // SubscriberEventSubject returns the subscribe/publish subject for subscriber
@@ -689,6 +734,7 @@ const (
 	audioStreamName    = "TRIPBOT_AUDIO"
 	flagsStreamName    = "TRIPBOT_FLAGS"
 	chatModeStreamName = "TRIPBOT_CHAT_MODE"
+	chatHeldStreamName = "TRIPBOT_CHAT_HELD"
 )
 
 // Retention caps sized so a console restart's backfill refills its in-memory
@@ -791,6 +837,15 @@ func EnsureStreams(ctx context.Context, js jetstream.JetStream, env string) erro
 			Name:              chatModeStreamName,
 			Description:       "Last-known chat mode per platform (last-value cache); published by platform-gateway.",
 			Subjects:          []string{ChatModeWildcard(env)},
+			Storage:           jetstream.FileStorage,
+			Retention:         jetstream.LimitsPolicy,
+			Discard:           jetstream.DiscardOld,
+			MaxMsgsPerSubject: 1,
+		},
+		{
+			Name:              chatHeldStreamName,
+			Description:       "Last-known AutoMod held queue per platform (last-value cache); published by platform-gateway.",
+			Subjects:          []string{ChatHeldWildcard(env)},
 			Storage:           jetstream.FileStorage,
 			Retention:         jetstream.LimitsPolicy,
 			Discard:           jetstream.DiscardOld,

@@ -43,3 +43,8 @@ func LastPlayedSubject(env, platform string) string {
 // LastPlayedWildcard covers every platform's lastplayed leaf in env — the
 // subject filter the TRIPBOT_PLAYOUT_LASTPLAYED stream is declared with.
 func LastPlayedWildcard(env string) string { return subject(env, "lastplayed") + ".*" }
+
+// LastPlayedStream is the JetStream last-value cache behind the lastplayed
+// leaves. playout declares it; tripbot only reads, and a reader that finds it
+// missing degrades to its own fallback.
+const LastPlayedStream = "TRIPBOT_PLAYOUT_LASTPLAYED"

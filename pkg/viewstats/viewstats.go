@@ -55,8 +55,10 @@ type ViewerSample struct {
 	ID       int `gorm:"primaryKey"`
 	Platform string
 	// Count is the chatter total — who has spoken, not who is watching. Kept
-	// for continuity with the series collected before Viewers existed.
-	Count   int
+	// for continuity with the series collected before Viewers existed. nil on
+	// an instance that tracks no chatters, so a chatter average reads only the
+	// rows that counted them.
+	Count   *int
 	VideoID *int
 	// Viewers is the platform's concurrent-viewer count, and Live whether
 	// anything was broadcasting. Both nil when no number was reported, so a
@@ -227,19 +229,13 @@ var (
 
 // storedPeak reads the platform's highest recorded concurrent-viewer count.
 // 0 when the series holds none — an empty table, or a platform that has never
-// had a number reported. Errors read as 0 and log, which costs at most one
-// missed record announcement rather than a wrong one, because the very next
-// tick reseeds.
-func storedPeak(ctx context.Context, platform string) int {
+// had a number reported.
+func storedPeak(ctx context.Context, platform string) (int, error) {
 	var peak int
 	err := database.GormDB().WithContext(ctx).Model(&ViewerSample{}).
 		Where("platform = ?", platform).
 		Select("COALESCE(MAX(viewers), 0)").Scan(&peak).Error
-	if err != nil {
-		slog.ErrorContext(ctx, "error reading peak viewer count", "err", err, "platform", platform)
-		return 0
-	}
-	return peak
+	return peak, err
 }
 
 // checkPeak emits a viewer_record event when this tick's audience beats the
@@ -257,7 +253,17 @@ func checkPeak(ctx context.Context, cfg *c.TripbotConfig, audience Audience) {
 	peakMu.Lock()
 	previous, seeded := peaks[cfg.Platform]
 	if !seeded {
-		previous = storedPeak(ctx, cfg.Platform)
+		var err error
+		previous, err = storedPeak(ctx, cfg.Platform)
+		if err != nil {
+			// Leave the platform unseeded so the next tick retries the read.
+			// This costs at most one missed record announcement; seeding from
+			// the failed read would set the bar at this tick's count and
+			// announce false records against it.
+			peakMu.Unlock()
+			slog.ErrorContext(ctx, "error reading peak viewer count", "err", err, "platform", cfg.Platform)
+			return
+		}
 	}
 	beaten := audience.Count > previous
 	if beaten || !seeded {
@@ -293,6 +299,16 @@ func checkPeak(ctx context.Context, cfg *c.TripbotConfig, audience Audience) {
 // remembering the last RecordPlay, so a restart doesn't blind the samples
 // taken before the next clip switch.
 func RecordSample(ctx context.Context, cfg *c.TripbotConfig, chatters int, audience Audience, videoID int, chatMessages *int) {
+	recordSample(ctx, cfg, &chatters, audience, videoID, chatMessages)
+}
+
+// RecordAudience is RecordSample for an instance that tracks no chatters: the
+// row carries the audience and the chat tally, and a NULL chatter total.
+func RecordAudience(ctx context.Context, cfg *c.TripbotConfig, audience Audience, videoID int, chatMessages *int) {
+	recordSample(ctx, cfg, nil, audience, videoID, chatMessages)
+}
+
+func recordSample(ctx context.Context, cfg *c.TripbotConfig, chatters *int, audience Audience, videoID int, chatMessages *int) {
 	if cfg.ReadOnly {
 		return
 	}
@@ -312,7 +328,7 @@ func RecordSample(ctx context.Context, cfg *c.TripbotConfig, chatters int, audie
 		sample.Live = &audience.Live
 	}
 	if err := database.GormDB().WithContext(ctx).Create(&sample).Error; err != nil {
-		slog.ErrorContext(ctx, "error recording viewer sample", "err", err, "chatters", chatters)
+		slog.ErrorContext(ctx, "error recording viewer sample", "err", err)
 	}
 }
 
@@ -328,3 +344,30 @@ func (m *MessageCounter) Add() { m.n.Add(1) }
 
 // Drain returns the count accumulated since the last Drain and resets it.
 func (m *MessageCounter) Drain() int { return int(m.n.Swap(0)) }
+
+// MilesOnScreenSince returns the road miles the van covered on this
+// platform's stream since the given instant: PlayMilesSQL summed over the
+// plays recorded after it, so the clip on air counts as far as it has run.
+// Plays of clips with unknown distance contribute nothing. The live
+// complement to the rollup's real_miles — pass a viewer's login time to get
+// their current session's portion.
+func MilesOnScreenSince(ctx context.Context, platform string, since time.Time) (float32, error) {
+	var miles float32
+	err := database.GormDB().WithContext(ctx).
+		Raw(`SELECT COALESCE(SUM(`+PlayMilesSQL+`), 0)
+		     FROM video_plays p JOIN videos v ON v.id = p.video_id
+		     WHERE p.platform = ? AND p.started_at >= ?`,
+			platform, since).Scan(&miles).Error
+	return miles, err
+}
+
+// PlayMilesSQL is the road distance one play credits: the clip's miles_driven
+// scaled by how much of the clip aired, so a clip skipped at ten seconds is
+// worth ten seconds of road. It reads video_plays as p and videos as v. A
+// play with no ended_at is measured to now, which is right for the clip still
+// on air and caps at the whole clip for one whose end was never observed. The
+// clip's length is its track's last aired fix, or three minutes without one.
+const PlayMilesSQL = `v.miles_driven * LEAST(1.0,
+    EXTRACT(EPOCH FROM (COALESCE(p.ended_at, now()) - p.started_at)) /
+    COALESCE((SELECT NULLIF(MAX(c.ts_sec), 0) FROM video_coords c
+              WHERE c.video_id = v.id AND c.ts_sec IS NOT NULL), 180))`

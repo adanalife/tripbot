@@ -7,7 +7,8 @@
 # as the debugging escape hatch (pinnable when isolating arch-specific
 # behavior).
 #
-# Base images come from the GHCR mirrors (see mirror-images.yml) — CI never
+# Base images come from the GHCR mirrors (adanalife/infra's
+# mirror-base-images.yml) — CI never
 # pulls from Docker Hub at build time.
 name: build-image
 

@@ -2,6 +2,7 @@ package feature
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -103,7 +104,7 @@ func TestPostgresClient_LoadsSeededFlags(t *testing.T) {
 }
 
 // TestPostgresClient_RefreshFailureRetainsCache: a failed refresh must not
-// clear the last-known-good snapshot. The failure is induced with a cancelled
+// clear the last-known-good snapshot. The failure is induced with a canceled
 // context — a real query error, not a synthetic driver one.
 func TestPostgresClient_RefreshFailureRetainsCache(t *testing.T) {
 	db := testdb.New(t)
@@ -118,9 +119,9 @@ func TestPostgresClient_RefreshFailureRetainsCache(t *testing.T) {
 		t.Fatal("initial load: flag should be enabled")
 	}
 
-	cancelled, cancel := context.WithCancel(ctx)
+	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := c.refresh(cancelled); err == nil {
+	if err := c.refresh(canceled); err == nil {
 		t.Error("expected refresh to surface the query error")
 	}
 	if !c.Bool(ctx, "test.report_to_discord", EvalContext{}) {
@@ -172,8 +173,8 @@ func TestPostgresClient_SetEnabledUnknownKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPostgresClient: %v", err)
 	}
-	if err := c.SetEnabled(ctx, "test.missing", true); err == nil {
-		t.Error("expected an error when toggling a key that doesn't exist")
+	if err := c.SetEnabled(ctx, "test.missing", true); !errors.Is(err, ErrFlagNotFound) {
+		t.Errorf("SetEnabled(unknown key) = %v, want ErrFlagNotFound", err)
 	}
 }
 

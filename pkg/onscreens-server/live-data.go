@@ -43,3 +43,52 @@ func (s *locationStore) snapshot(now time.Time) rot.Vars {
 	}
 	return s.vars
 }
+
+// liveVars caches the named values pushed over rotator.var — the $variables
+// that describe something other than the playing clip. Each carries its own
+// expiry, because each producer knows how fast its answer goes stale.
+var liveVars = &varStore{}
+
+type varStore struct {
+	mu   sync.Mutex
+	vals map[string]timedValue
+}
+
+type timedValue struct {
+	value   string
+	expires time.Time
+}
+
+// set caches value under name until now+ttl. An empty value or a ttl that isn't
+// positive drops the name instead: there is nothing to show, or no time to show
+// it for.
+func (s *varStore) set(name, value string, ttl time.Duration, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if value == "" || ttl <= 0 {
+		delete(s.vals, name)
+		return
+	}
+	if s.vals == nil {
+		s.vals = map[string]timedValue{}
+	}
+	s.vals[name] = timedValue{value, now.Add(ttl)}
+}
+
+// rotatorVars is everything a rotator line can substitute right now: the fresh
+// clip data plus every named value that hasn't expired. A copy, so the caller
+// can't reach either store.
+func rotatorVars(now time.Time) rot.Vars {
+	out := rot.Vars{}
+	for k, v := range liveLocation.snapshot(now) {
+		out[k] = v
+	}
+	liveVars.mu.Lock()
+	defer liveVars.mu.Unlock()
+	for name, tv := range liveVars.vals {
+		if now.Before(tv.expires) {
+			out[name] = tv.value
+		}
+	}
+	return out
+}

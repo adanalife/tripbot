@@ -125,7 +125,7 @@ func newLeftRotator(cfg *c.OnscreensServerConfig, cfgCopy rot.Config) *rotator {
 // newRightRotator builds the right corner. No rare message — that easter egg is
 // the left corner's.
 //
-// This is the tighter corner of the two: its grey-box underlay is 369px against
+// This is the tighter corner of the two: its gray-box underlay is 369px against
 // the left's 564px (rot.BudgetFor), so its lines have to be shorter to avoid
 // shrinking to the font floor and wrapping to a second line.
 func newRightRotator(cfg *c.OnscreensServerConfig, cfgCopy rot.Config) *rotator {
@@ -161,9 +161,14 @@ func (r *rotator) start() {
 	go r.loop()
 }
 
+// loop swaps the visible line every freq until the overlay's stop() ends it.
 func (r *rotator) loop() {
-	for { // forever
-		time.Sleep(r.freq)
+	for {
+		select {
+		case <-r.osc.done:
+			return
+		case <-time.After(r.freq):
+		}
 		r.osc.Show(r.content())
 	}
 }
@@ -171,14 +176,14 @@ func (r *rotator) loop() {
 // content picks the next line to display: the rare easter egg on a lucky roll,
 // otherwise a weighted-random pick from this corner's pool that doesn't collide
 // with whatever command the sibling corner is currently showing. Either way the
-// line's $variables are substituted from the clip data tripbot last pushed.
+// line's $variables are substituted from the data tripbot last pushed.
 //
 // A rare line whose variables don't resolve falls through to the pool rather than
 // spending the 1-in-RareOdds roll on a line it can't render.
 func (r *rotator) content() string {
 	cp := r.copy.Load()
 	now := time.Now()
-	vars := liveLocation.snapshot(now)
+	vars := rotatorVars(now)
 	if cp.rareMessage != "" && vars.Resolvable(cp.rareMessage) && rand.Intn(rot.RareOdds) == 0 {
 		return vars.Expand(cp.rareMessage)
 	}
@@ -217,8 +222,9 @@ func (r *rotator) siblingCommands() map[string]bool {
 //     commands at all;
 //   - a read-only platform (TikTok, Instagram) receives commands but the bot
 //     can't post a reply (neither has a chat-send API — the gateway
-//     webcast/poll is observe-only), so a command whose result is a chat line
-//     looks unanswered.
+//     webcast/poll is observe-only). The answer goes to the reply overlay,
+//     which is outside the graduated set, so on a production stream a command
+//     whose result is a chat line looks unanswered.
 //
 // Mirrors the chatbot's command gating (v1Commands + the read-only platforms).
 // Twitch and an inbound-on YouTube run the command-hint pool.

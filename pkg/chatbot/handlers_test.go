@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/users"
 	"github.com/adanalife/tripbot/pkg/video"
@@ -128,6 +129,24 @@ func TestFindCommand_SingleWordAlias(t *testing.T) {
 	}
 	if cmd.Trigger != "hello" {
 		t.Errorf("got trigger %q, want hello", cmd.Trigger)
+	}
+}
+
+// What viewers typed that nothing answered, routed to the command they were
+// reaching for.
+func TestFindCommand_ReachedForAliases(t *testing.T) {
+	for typed, want := range map[string]string{
+		"!map":         "!location",
+		"!temp":        "!weather",
+		"!temperature": "!weather",
+		"!mileage":     "!miles",
+		"!milage":      "!miles",
+		"!leader":      "!leaderboard",
+	} {
+		cmd, _, _ := builtTestApp.findCommand(typed)
+		if cmd == nil || cmd.Trigger != want {
+			t.Errorf("%s routed to %v, want %s", typed, cmd, want)
+		}
 	}
 }
 
@@ -349,7 +368,7 @@ func TestRunCommand_MiddleTextKeepsCapitalization(t *testing.T) {
 	rec := &recordingOnscreens{}
 	app.Onscreens = rec
 
-	app.runCommand(context.Background(), newTestUser(adminUser), " !MIDDLE Hello World ")
+	app.runCommand(context.Background(), newAdminUser(), " !MIDDLE Hello World ")
 
 	want := `ShowMiddleText("Hello World")`
 	if len(rec.Calls) != 1 || rec.Calls[0] != want {
@@ -365,7 +384,7 @@ func TestRunCommand_MiddleHideStillHides(t *testing.T) {
 	rec := &recordingOnscreens{}
 	app.Onscreens = rec
 
-	app.runCommand(context.Background(), newTestUser(adminUser), "!middle HIDE")
+	app.runCommand(context.Background(), newAdminUser(), "!middle HIDE")
 
 	if len(rec.Calls) != 1 || rec.Calls[0] != "HideMiddleText()" {
 		t.Errorf("overlay calls = %v, want [HideMiddleText()]", rec.Calls)
@@ -374,7 +393,7 @@ func TestRunCommand_MiddleHideStillHides(t *testing.T) {
 
 // A command this bot doesn't have is viewer traffic, not a fault, so it must
 // stay under Error — the level pkg/telemetry converts into a Sentry event.
-// !watchtime (a trigger from some other channel's bot) reached prod as an error
+// !lurk (a trigger from some other channel's bot) reached prod as an error
 // and minted its own Sentry issue. The command_refused event carries the "what
 // are people reaching for" signal instead.
 func TestRunCommand_UnknownCommandStaysBelowError(t *testing.T) {
@@ -387,19 +406,19 @@ func TestRunCommand_UnknownCommandStaysBelowError(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(restore)
 
-	app.runCommand(context.Background(), newTestUser(adminUser), "!watchtime")
+	app.runCommand(context.Background(), newAdminUser(), "!lurk")
 
 	if strings.Contains(buf.String(), "level=ERROR") {
 		t.Errorf("unknown command logged at ERROR (reaches Sentry); log = %q", buf.String())
 	}
-	if !strings.Contains(buf.String(), "!watchtime") {
+	if !strings.Contains(buf.String(), "!lurk") {
 		t.Errorf("unknown command not logged at all; log = %q", buf.String())
 	}
 	if len(rec.Refusals) != 1 {
 		t.Fatalf("refusals = %d, want 1", len(rec.Refusals))
 	}
-	if got := rec.Refusals[0]; got.Reason != events.RefusedUnknown || got.Command != "!watchtime" {
-		t.Errorf("refusal = %+v, want command !watchtime reason %q", got, events.RefusedUnknown)
+	if got := rec.Refusals[0]; got.Reason != events.RefusedUnknown || got.Command != "!lurk" {
+		t.Errorf("refusal = %+v, want command !lurk reason %q", got, events.RefusedUnknown)
 	}
 }
 
@@ -415,8 +434,8 @@ func TestRunCommand_PlatformGatedCommandRefusesAsWrongPlatform(t *testing.T) {
 	app.Events = rec
 	out, says := captureSay(t, app)
 
-	// !somafm is in the registry but outside the v1 allowlist Facebook runs.
-	app.runCommand(context.Background(), newTestUser(adminUser), "!somafm")
+	// !miles is in the registry but outside the v1 allowlist Facebook runs.
+	app.runCommand(context.Background(), newAdminUser(), "!miles")
 
 	if len(rec.Refusals) != 1 {
 		t.Fatalf("refusals = %d, want 1", len(rec.Refusals))
@@ -425,8 +444,8 @@ func TestRunCommand_PlatformGatedCommandRefusesAsWrongPlatform(t *testing.T) {
 		t.Errorf("reason = %q, want %q", got, events.RefusedWrongPlatform)
 	}
 	// The viewer typed a real trigger, so they hear why nothing happened.
-	if !strings.Contains(out(), "!somafm") {
-		t.Errorf("say = %q, want it to name !somafm", out())
+	if !strings.Contains(out(), "!miles") {
+		t.Errorf("say = %q, want it to name !miles", out())
 	}
 	if says() != 1 {
 		t.Errorf("expected exactly one Say() call, got %d", says())
@@ -456,7 +475,7 @@ func TestRunCommand_RefusalStampsAiringClip(t *testing.T) {
 	rec := &recordingEvents{}
 	app.Events = rec
 
-	app.runCommand(context.Background(), newTestUser(adminUser), "!watchtime extra args")
+	app.runCommand(context.Background(), newAdminUser(), "!lurk extra args")
 
 	if len(rec.Refusals) != 1 {
 		t.Fatalf("refusals = %d, want 1", len(rec.Refusals))
@@ -547,15 +566,63 @@ func TestRunCommand_AliasRunKeepsTypedToken(t *testing.T) {
 	rec := &recordingEvents{}
 	app.Events = rec
 
-	// "hi" is an alias of the "hello" trigger.
-	app.runCommand(context.Background(), newTestUser("viewer1"), "hi")
+	// "!bot" is an alias of the "hello" trigger.
+	app.runCommand(context.Background(), newTestUser("viewer1"), "!bot")
 
 	if len(rec.Runs) != 1 {
 		t.Fatalf("runs = %d, want 1", len(rec.Runs))
 	}
 	got := rec.Runs[0]
-	if got.Command != "hello" || got.Typed != "hi" {
-		t.Errorf("run = %+v, want command hello typed hi", got)
+	if got.Command != "hello" || got.Typed != "!bot" {
+		t.Errorf("run = %+v, want command hello typed !bot", got)
+	}
+}
+
+// A message with no bang was said to the room, even when the bot answers it:
+// no command_run, however it is spelled or continued.
+func TestRunCommand_BanglessChatIsNotACommandRun(t *testing.T) {
+	app := newTestApp(video.Video{})
+	rec := &recordingEvents{}
+	app.Events = rec
+
+	for _, msg := range []string{"hi", "hello", "Hey", "hi everyone", "where is this?", "no audio", "is this live", "frozen again"} {
+		app.runCommand(context.Background(), newTestUser("viewer1"), msg)
+	}
+
+	if len(rec.Runs) != 0 || len(rec.Refusals) != 0 {
+		t.Errorf("runs = %+v, refusals = %+v, want none for bangless chat", rec.Runs, rec.Refusals)
+	}
+}
+
+// A message that opens with a "1" and lands on no command was said to the
+// room: the "1" reads as an unshifted bang only when a command follows it.
+func TestRunCommand_ALeadingOneThatIsNoCommandIsChat(t *testing.T) {
+	app := newTestApp(video.Video{})
+	rec := &recordingEvents{}
+	app.Events = rec
+
+	for _, msg := range []string{"1st time here", "1k miles soon", "1more hour"} {
+		app.runCommand(context.Background(), newTestUser("viewer1"), msg)
+	}
+
+	if len(rec.Runs) != 0 || len(rec.Refusals) != 0 {
+		t.Errorf("runs = %+v, refusals = %+v, want none", rec.Runs, rec.Refusals)
+	}
+}
+
+// The spellings that address the bot without a plain "!word" still leave a
+// command_run under the canonical trigger.
+func TestRunCommand_UnconventionalSpellingsAreRecorded(t *testing.T) {
+	for _, msg := range []string{"! miles", "¡miles", "1miles", "!MILES", "help", "commands"} {
+		app := newTestApp(video.Video{})
+		rec := &recordingEvents{}
+		app.Events = rec
+
+		app.runCommand(context.Background(), newTestUser("viewer1"), msg)
+
+		if len(rec.Runs)+len(rec.Refusals) != 1 {
+			t.Errorf("%q: runs = %+v, refusals = %+v, want one record", msg, rec.Runs, rec.Refusals)
+		}
 	}
 }
 
@@ -563,6 +630,7 @@ func TestRunCommand_AliasRunKeepsTypedToken(t *testing.T) {
 // the state as args — so "!florida" traffic is attributable to the shortcut
 // rather than blending into plain !guess usage.
 func TestRunCommand_StateShortcutRunKeepsTypedToken(t *testing.T) {
+	settleWarpClock(t)
 	app := newTestApp(video.Video{})
 	rec := &recordingEvents{}
 	app.Events = rec
@@ -585,7 +653,7 @@ func TestRunCommand_UnknownCommandRecordsNoRun(t *testing.T) {
 	rec := &recordingEvents{}
 	app.Events = rec
 
-	app.runCommand(context.Background(), newTestUser("viewer1"), "!watchtime")
+	app.runCommand(context.Background(), newTestUser("viewer1"), "!lurk")
 
 	if len(rec.Refusals) != 1 {
 		t.Fatalf("refusals = %d, want 1", len(rec.Refusals))
@@ -599,16 +667,16 @@ func TestRunCommand_UnknownCommandRecordsNoRun(t *testing.T) {
 // already committed to running it. The refusal mark is what keeps the one-row
 // invariant there: the attempt records the cooldown refusal and no run.
 func TestRunCommand_CooldownRefusalRecordsNoRun(t *testing.T) {
-	app := newTestApp(video.Video{})
+	app := newTestApp(newTestVideo("Colorado", 39.5, -105.0, time.Now()))
 	rec := &recordingEvents{}
 	app.Events = rec
 
 	// The cooldown is live when the user's last answer is newer than the last
 	// timewarp; pin the warp clock into the past so this test doesn't depend
 	// on package state left by other tests.
-	prevWarp := lastTimewarpTime
-	lastTimewarpTime = time.Now().Add(-time.Hour)
-	t.Cleanup(func() { lastTimewarpTime = prevWarp })
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Now().Add(-time.Hour))
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
 
 	user := newTestUser("viewer1")
 	user.SetLastLocationTime()
@@ -660,7 +728,7 @@ var _ chatUser = sessionUser{}
 func TestCheckAccess_NoRestrictions(t *testing.T) {
 	cmd := &Command{Trigger: "!test"}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for unrestricted command")
 	}
 	if said != "" {
@@ -669,13 +737,9 @@ func TestCheckAccess_NoRestrictions(t *testing.T) {
 }
 
 func TestCheckAccess_RequiresFollow_NonFollower(t *testing.T) {
-	prev := followerGatingEnabled
-	followerGatingEnabled = true
-	t.Cleanup(func() { followerGatingEnabled = prev })
-
 	cmd := &Command{Trigger: "!test", RequiresFollow: true}
 	var said string
-	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{follower: false}, func(msg string) { said = msg })
+	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, true, &fakeUser{follower: false}, func(msg string) { said = msg })
 	if ok {
 		t.Error("expected false for non-follower")
 	}
@@ -690,13 +754,9 @@ func TestCheckAccess_RequiresFollow_NonFollower(t *testing.T) {
 }
 
 func TestCheckAccess_RequiresFollow_Follower(t *testing.T) {
-	prev := followerGatingEnabled
-	followerGatingEnabled = true
-	t.Cleanup(func() { followerGatingEnabled = prev })
-
 	cmd := &Command{Trigger: "!test", RequiresFollow: true}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{follower: true}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, true, &fakeUser{follower: true}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for follower")
 	}
 	if said != "" {
@@ -705,13 +765,9 @@ func TestCheckAccess_RequiresFollow_Follower(t *testing.T) {
 }
 
 func TestCheckAccess_RequiresFollow_GatingDisabled(t *testing.T) {
-	prev := followerGatingEnabled
-	followerGatingEnabled = false
-	t.Cleanup(func() { followerGatingEnabled = prev })
-
 	cmd := &Command{Trigger: "!test", RequiresFollow: true}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{follower: false}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{follower: false}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for non-follower when gating disabled")
 	}
 	if said != "" {
@@ -722,7 +778,7 @@ func TestCheckAccess_RequiresFollow_GatingDisabled(t *testing.T) {
 func TestCheckAccess_RequiresSubscriber_NonSubscriber(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresSubscriber: true}
 	var said string
-	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{subscriber: false}, func(msg string) { said = msg })
+	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{subscriber: false}, func(msg string) { said = msg })
 	if ok {
 		t.Error("expected false for non-subscriber")
 	}
@@ -737,7 +793,7 @@ func TestCheckAccess_RequiresSubscriber_NonSubscriber(t *testing.T) {
 func TestCheckAccess_RequiresSubscriber_Subscriber(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresSubscriber: true}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{subscriber: true}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{subscriber: true}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for subscriber")
 	}
 	if said != "" {
@@ -751,7 +807,7 @@ func TestCheckAccess_RequiresSubscriber_PlatformWithoutSubscribers(t *testing.T)
 	cmd := &Command{Trigger: "!test", RequiresSubscriber: true}
 	for _, platform := range []string{platformTikTok, platformInstagram, platformYouTube, "kick"} {
 		var said string
-		if ok, _ := cmd.checkAccess(context.Background(), platform, &fakeUser{subscriber: false}, func(msg string) { said = msg }); !ok {
+		if ok, _ := cmd.checkAccess(context.Background(), platform, false, &fakeUser{subscriber: false}, func(msg string) { said = msg }); !ok {
 			t.Errorf("%s: expected the subscriber gate to be skipped", platform)
 		}
 		if said != "" {
@@ -765,7 +821,7 @@ func TestCheckAccess_RequiresSubscriber_PlatformWithoutSubscribers(t *testing.T)
 func TestCheckAccess_RequiresAdmin_NonAdmin(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresAdmin: true}
 	var said string
-	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{admin: false}, func(msg string) { said = msg })
+	ok, refused := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{admin: false}, func(msg string) { said = msg })
 	if ok {
 		t.Error("expected false for non-admin")
 	}
@@ -780,7 +836,7 @@ func TestCheckAccess_RequiresAdmin_NonAdmin(t *testing.T) {
 func TestCheckAccess_RequiresAdmin_AdminDeniedMsg(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresAdmin: true, AdminDeniedMsg: "Nice try bucko"}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{admin: false}, func(msg string) { said = msg }); ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{admin: false}, func(msg string) { said = msg }); ok {
 		t.Error("expected false for non-admin")
 	}
 	if said != "Nice try bucko" {
@@ -791,7 +847,7 @@ func TestCheckAccess_RequiresAdmin_AdminDeniedMsg(t *testing.T) {
 func TestCheckAccess_RequiresAdmin_Admin(t *testing.T) {
 	cmd := &Command{Trigger: "!test", RequiresAdmin: true, AdminDeniedMsg: "Nice try bucko"}
 	var said string
-	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, &fakeUser{admin: true}, func(msg string) { said = msg }); !ok {
+	if ok, _ := cmd.checkAccess(context.Background(), platformTwitch, false, &fakeUser{admin: true}, func(msg string) { said = msg }); !ok {
 		t.Error("expected true for admin")
 	}
 	if said != "" {
@@ -898,7 +954,7 @@ func TestCheckAccess_RequiresMod(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var said string
-			ok, refused := cmd.checkAccess(context.Background(), platformTwitch, tc.user, func(msg string) { said = msg })
+			ok, refused := cmd.checkAccess(context.Background(), platformTwitch, false, tc.user, func(msg string) { said = msg })
 			if ok != tc.want {
 				t.Errorf("ok = %v, want %v", ok, tc.want)
 			}
@@ -922,7 +978,43 @@ func TestSessionUser_IsModReadsTheMessageFlag(t *testing.T) {
 	if !(sessionUser{cfg: cfg, u: &users.User{Username: "viewer1", Moderator: true}}).IsMod() {
 		t.Error("a flagged moderator does not read as a mod")
 	}
-	if !(sessionUser{cfg: cfg, u: &users.User{Username: adminUser}}).IsMod() {
+	if !(sessionUser{cfg: cfg, u: newAdminUser()}).IsMod() {
 		t.Error("the broadcaster does not read as a mod")
+	}
+}
+
+// The admin gate is the platform's broadcaster flag, set from the sender's
+// user id. A viewer whose display name happens to match the channel name —
+// free to pick on YouTube, Facebook and TikTok — must not pass it.
+func TestSessionUser_IsAdminReadsTheBroadcasterFlagNotTheName(t *testing.T) {
+	cfg := testConf
+	if (sessionUser{cfg: cfg, u: &users.User{Username: adminUser}}).IsAdmin() {
+		t.Error("a viewer named after the channel reads as admin")
+	}
+	if (sessionUser{cfg: cfg, u: &users.User{Username: adminUser, Moderator: true}}).IsAdmin() {
+		t.Error("a moderator named after the channel reads as admin")
+	}
+	if !(sessionUser{cfg: cfg, u: &users.User{Username: "anything", Broadcaster: true}}).IsAdmin() {
+		t.Error("the flagged broadcaster does not read as admin")
+	}
+}
+
+// A chat line going out on the bus carries the clip on screen and the
+// playhead into it — what the console's "what did they see" reads.
+func TestStampAiring(t *testing.T) {
+	app := newTestApp(video.Video{ID: 77, Slug: "2018_0514_224801_013"})
+	var line eventbus.ChatMessage
+	app.stampAiring(&line)
+	if line.VideoID != 77 || line.VideoFile != "2018_0514_224801_013.MP4" {
+		t.Errorf("stamp = %d %q, want 77 2018_0514_224801_013.MP4", line.VideoID, line.VideoFile)
+	}
+	if line.VideoTsSec == nil {
+		t.Error("video_ts_sec = nil, want the playhead stamped")
+	}
+	app.Video = nil
+	var bare eventbus.ChatMessage
+	app.stampAiring(&bare)
+	if bare.VideoID != 0 || bare.VideoFile != "" || bare.VideoTsSec != nil {
+		t.Errorf("no video source should leave the line unstamped: %+v", bare)
 	}
 }

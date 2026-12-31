@@ -1,3 +1,17 @@
+// Package users tracks who is in chat and the miles they earn by being there.
+//
+// Miles are connected time: DurationToMiles converts a session's length at
+// 0.1 mi per 3 minutes, banked by the checkpoint cron and at logout. Presence
+// is the platform's chatters list, so a silent lurker earns exactly what a
+// talkative viewer does — on slow TV the lurker is the audience, and gating
+// miles on activity would punish the viewers the stream is for.
+//
+// The same property means an idle account, or many, can farm the leaderboard,
+// and nothing in the chatters list tells a farm from a room of lurkers. That
+// residual is accepted: miles keep accruing for as long as a session lasts. A
+// session reaching 24h records a session_over_24h event so long stays are
+// visible, and an admin can take an account off the board with its is_bot or
+// exclude_from_leaderboard flag.
 package users
 
 import (
@@ -17,7 +31,7 @@ import (
 )
 
 type User struct {
-	ID       uint16 `gorm:"primaryKey"`
+	ID       int `gorm:"primaryKey"`
 	Username string
 	Platform string
 	// PlatformUserID is the chatter's platform-native user id — the stable half
@@ -34,10 +48,20 @@ type User struct {
 	// while leaving it a normal chatter everywhere else. Independent of
 	// IsBot, which carries behavioral meaning beyond ranking.
 	ExcludeFromLeaderboard bool
+	// Starred and Note are the operator's own marks, set from the console:
+	// a friend to pick out of its lists, and who someone is. save() leaves
+	// both alone, like ExcludeFromLeaderboard.
+	Starred bool
+	Note    string
 	// Moderator is the platform's word, on the message being handled, that
 	// this chatter moderates the channel. Per message, never persisted: a
 	// mod gate should track the platform's roster, not a snapshot of it.
 	Moderator bool `gorm:"-"`
+	// Broadcaster is the platform's word, on the message being handled, that
+	// this chatter is the channel owner — matched on the platform-native user
+	// id, never on a display name a viewer could pick for themselves. It is the
+	// admin gate. Per message, never persisted, for the same reason Moderator is.
+	Broadcaster bool `gorm:"-"`
 	// autoCreateTime stamps these with the current time on insert. create()
 	// builds a User without setting them, so without the tag GORM writes the
 	// zero value (0001-01-01) into columns whose DEFAULT is CURRENT_TIMESTAMP —
@@ -65,7 +89,14 @@ type User struct {
 	// has already banked in the DB. sessionMiles subtracts it so the banked
 	// portion isn't also counted as still-in-flight.
 	milesCheckpointed float32 `gorm:"-"`
+	// longSessionReported records that this session's session_over_24h event is
+	// already written, so the checkpoint cron and logout emit it once.
+	longSessionReported bool `gorm:"-"`
 }
+
+// longSessionDuration is the session length that records a session_over_24h
+// event. It has no effect on miles.
+const longSessionDuration = 24 * time.Hour
 
 // this is how long they have before they can guess again
 var guessCooldown = 3 * time.Minute
@@ -75,31 +106,28 @@ var guessCooldown = 3 * time.Minute
 // source. They take the User as a parameter so the session state and the
 // per-user data stay explicitly separate.
 
-func (s *Sessions) loggedInDur(u User) time.Duration {
-	// lookup the user in the session so the LoggedIn value is current
+func (s *Sessions) sessionMiles(ctx context.Context, u User) float32 {
+	// Read the live session copy, not u: an other-user lookup passes a fresh
+	// DB row, whose zero milesCheckpointed would re-count the banked miles.
 	live, ok := s.get(u.Username)
 	if !ok {
-		return 0 * time.Second
-	}
-	return time.Since(live.LoggedIn)
-}
-
-func (s *Sessions) sessionMiles(ctx context.Context, u User) float32 {
-	// exit early if they're not logged in
-	if !s.isLoggedIn(u.Username) {
 		return 0.0
 	}
-	loggedInDur := s.loggedInDur(u)
-	sessionMiles := helpers.DurationToMiles(loggedInDur)
+	return s.inFlightMiles(live)
+}
+
+// inFlightMiles is the accrual of a session entry not yet banked in the DB.
+// It reads nothing from the session map, so logout can apply it to the entry
+// it has already claimed.
+func (s *Sessions) inFlightMiles(live User) float32 {
+	sessionMiles := helpers.DurationToMiles(time.Since(live.LoggedIn))
 	// give subscribers a miles bonus
-	if s.IsSubscriber(u) {
-		sessionMiles += s.BonusMiles(u)
+	if s.IsSubscriber(live) {
+		sessionMiles += s.sessionBonus(live)
 	}
 	// Whatever CheckpointMiles already banked is counted in the DB figures
-	// callers add this to, so only the remainder is still in flight. Read from
-	// the live session copy, not u: an other-user lookup passes a fresh DB row,
-	// whose zero value would re-count the banked miles.
-	inFlight := sessionMiles - s.milesCheckpointed(u.Username)
+	// callers add this to, so only the remainder is still in flight.
+	inFlight := sessionMiles - live.milesCheckpointed
 	// A subscription lapsing mid-session drops the bonus out of sessionMiles
 	// while the banked figure keeps it, which would otherwise show up as a
 	// total that ticks backwards.
@@ -118,16 +146,21 @@ func (s *Sessions) CurrentMiles(ctx context.Context, u User) float32 {
 // Non-subscribers get the tier-1 rate — !bonusmiles reports the would-be bonus
 // for anyone, and only sessionMiles' IsSubscriber gate decides who is awarded.
 func (s *Sessions) BonusMiles(u User) float32 {
-	if s.isLoggedIn(u.Username) {
-		loggedInDur := s.loggedInDur(u)
-		sessionMiles := helpers.DurationToMiles(loggedInDur)
-		tier := s.source.SubscriberTier(u.Username)
-		if tier < 1 {
-			tier = 1
-		}
-		return sessionMiles * 0.05 * float32(tier)
+	live, ok := s.get(u.Username)
+	if !ok {
+		return 0.0
 	}
-	return 0.0
+	return s.sessionBonus(live)
+}
+
+// sessionBonus is BonusMiles for a session entry the caller already holds.
+func (s *Sessions) sessionBonus(live User) float32 {
+	sessionMiles := helpers.DurationToMiles(time.Since(live.LoggedIn))
+	tier := s.source.SubscriberTier(live.Username)
+	if tier < 1 {
+		tier = 1
+	}
+	return sessionMiles * 0.05 * float32(tier)
 }
 
 func (s *Sessions) CurrentMonthlyMiles(ctx context.Context, u User) float32 {
@@ -195,6 +228,41 @@ func (s *Sessions) SetExcludeFromLeaderboard(ctx context.Context, username strin
 	return nil
 }
 
+// SetStarred flips users.starred for a username, and SetNote replaces
+// users.note. Both write the column directly: save() never writes them, and
+// nothing reads them off a session, so there is no live copy to keep in step.
+// A username with no row yet (a follower who has never chatted) gets one, with
+// no visits counted, so the owner can mark someone before they first speak.
+func (s *Sessions) SetStarred(ctx context.Context, username string, starred bool) error {
+	return s.setColumn(ctx, username, "starred", starred)
+}
+
+func (s *Sessions) SetNote(ctx context.Context, username, note string) error {
+	return s.setColumn(ctx, username, "note", note)
+}
+
+func (s *Sessions) setColumn(ctx context.Context, username, column string, value any) error {
+	user, err := Find(ctx, s.cfg.Platform, username)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Not create(): that counts a visit, and marking someone isn't one.
+		user = User{Username: username, Platform: s.cfg.Platform}
+		err = database.GormDB().WithContext(ctx).Create(&user).Error
+	}
+	if err != nil {
+		return err
+	}
+	return database.GormDB().WithContext(ctx).Model(&user).Update(column, value).Error
+}
+
+// Starred lists every starred account on every platform, with its note.
+func Starred(ctx context.Context) ([]User, error) {
+	var out []User
+	err := database.GormDB().WithContext(ctx).
+		Select("platform", "username", "note").
+		Where("starred").Order("platform, username").Find(&out).Error
+	return out, err
+}
+
 // IsFollower returns true if the user is a follower
 func (s *Sessions) IsFollower(u User) bool {
 	return s.source.IsFollower(u.Username)
@@ -214,7 +282,7 @@ func (s *Sessions) SubscriberTier(u User) int {
 // User.String is the user's name. Both callers are slog attribute values, so
 // it has to stay plain text: an escape sequence in an attribute is shipped
 // verbatim to Loki and OTLP, where it makes the field unmatchable rather than
-// colored. Colouring belongs in the handler, which knows whether it is writing
+// colored. Coloring belongs in the handler, which knows whether it is writing
 // to a terminal.
 func (u User) String() string { return u.Username }
 
@@ -335,21 +403,34 @@ func isUniqueViolation(err error) bool {
 
 // HasCommandAvailable lets users run a command once a day,
 // unless they are a follower in which case they can run
-// as many as they like
+// as many as they like.
+//
+// u is usually a copy handed out by get, so the grant is recorded on the
+// live session entry too; otherwise the next message starts from the
+// login-time timestamp again and the daily limit never applies.
 func (s *Sessions) HasCommandAvailable(ctx context.Context, u *User) bool {
 	// followers get unlimited commands
 	if s.IsFollower(*u) {
 		return true
 	}
-	// check if they ran a command in the last 24 hrs
 	now := time.Now()
-	if now.Sub(u.lastCmd) > 24*time.Hour {
-		slog.InfoContext(ctx, "letting user run a command", "username", u.Username)
-		// update their lastCmd time
-		u.lastCmd = now
-		return true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	live, ok := s.loggedIn[u.Username]
+	last := u.lastCmd
+	if ok {
+		last = live.lastCmd
 	}
-	return false
+	// check if they ran a command in the last 24 hrs
+	if now.Sub(last) <= 24*time.Hour {
+		return false
+	}
+	slog.InfoContext(ctx, "letting user run a command", "username", u.Username)
+	u.lastCmd = now
+	if ok {
+		live.lastCmd = now
+	}
+	return true
 }
 
 // GuessCooldownRemaining returns the amount of time a user needs to
@@ -381,6 +462,18 @@ func (u *User) HasGuessCommandAvailable(ctx context.Context, lastTimewarpTime ti
 
 func (u *User) SetLastLocationTime() {
 	u.lastLocation = time.Now()
+}
+
+// SetLastLocationTime starts u's !guess cooldown and keeps the live session
+// entry in step: the command path runs on a per-message copy, so a write to u
+// alone is gone by the viewer's next message.
+func (s *Sessions) SetLastLocationTime(u *User) {
+	u.SetLastLocationTime()
+	s.mu.Lock()
+	if live, ok := s.loggedIn[u.Username]; ok {
+		live.lastLocation = u.lastLocation
+	}
+	s.mu.Unlock()
 }
 
 // create() inserts the DB record and reads it back, so the returned User

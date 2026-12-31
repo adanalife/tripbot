@@ -6,7 +6,7 @@
 // user-access-token + Twitch user ID and wraps
 // github.com/joeyak/go-twitch-eventsub/v3.
 //
-// Lifecycle: Run blocks until the context is cancelled or the WebSocket
+// Lifecycle: Run blocks until the context is canceled or the WebSocket
 // session terminates fatally. The library handles session_reconnect
 // frames transparently, but an outright socket close returns an error —
 // so Run is one connection attempt, and the caller owns redialing it
@@ -24,13 +24,16 @@ package eventsub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
+	"time"
 
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 	twitch "github.com/joeyak/go-twitch-eventsub/v3"
@@ -47,6 +50,10 @@ var ErrUnauthorized = errors.New("eventsub: broadcaster token unauthorized")
 // The status line Twitch returns for a rejected token, as the library renders it
 // into the error message ("401 Unauthorized").
 var unauthorizedStatus = strconv.Itoa(http.StatusUnauthorized) + " " + http.StatusText(http.StatusUnauthorized)
+
+// The status line Twitch returns for a token whose grant lacks the event type's
+// scope ("403 Forbidden").
+var forbiddenStatus = strconv.Itoa(http.StatusForbidden) + " " + http.StatusText(http.StatusForbidden)
 
 // Handlers carries the per-event callbacks the caller wants registered.
 // All fields optional — leave a callback nil to skip subscribing to
@@ -68,6 +75,33 @@ type Handlers struct {
 	// OnRaid fires on channel.raid — another channel raiding this one,
 	// carrying the raiding broadcaster's name and the party size.
 	OnRaid func(from string, viewers int)
+	// OnCheer fires on channel.cheer — a viewer cheering bits, carrying how
+	// many and whether the cheer was anonymous (in which case username is
+	// empty).
+	OnCheer func(username string, bits int, isAnonymous bool)
+	// OnWatchStreak fires on a channel.chat.notification whose notice_type is
+	// watch_streak — a viewer sharing that they have watched streak
+	// consecutive broadcasts, with whatever the notice carried as message
+	// text. Every other notice type on that subscription is dropped: the
+	// subscriptions above already deliver the subs, gifts and raids.
+	OnWatchStreak func(username string, streak int, message string)
+	// OnMissingScopes receives the scopes the broadcaster grant lacks after
+	// every subscribe round: the scopes of the event types Twitch refused with
+	// 403, sorted, or empty when nothing was refused, so a later clean round
+	// clears an earlier report.
+	OnMissingScopes func(scopes []string)
+}
+
+// requiredScope names the authorization scope each event type needs on the
+// broadcaster's token. channel.raid needs none beyond a valid token.
+var requiredScope = map[twitch.EventSubscription]string{
+	twitch.SubChannelFollow:              "moderator:read:followers",
+	twitch.SubChannelSubscribe:           "channel:read:subscriptions",
+	twitch.SubChannelSubscriptionEnd:     "channel:read:subscriptions",
+	twitch.SubChannelSubscriptionGift:    "channel:read:subscriptions",
+	twitch.SubChannelSubscriptionMessage: "channel:read:subscriptions",
+	twitch.SubChannelCheer:               "bits:read",
+	twitch.SubChannelChatNotification:    "user:read:chat",
 }
 
 // Config is the static input Run needs to subscribe. ClientID matches
@@ -85,10 +119,20 @@ type Config struct {
 	// httptest servers.
 	wsURL        string
 	subscribeURL string
+	// subscribeTimeout bounds one Helix subscribe call; zero means
+	// defaultSubscribeTimeout. Tests shorten it.
+	subscribeTimeout time.Duration
 }
 
+// defaultSubscribeTimeout bounds each subscribe POST. The library sends it on
+// http.DefaultClient, which has no timeout of its own, and Run waits for the
+// subscribe round to finish before it returns, so a POST stuck on a half-open
+// connection would otherwise hold Run past the socket closing and stop the
+// caller from redialing.
+const defaultSubscribeTimeout = 10 * time.Second
+
 // Run dials the EventSub WebSocket, subscribes to the events for which
-// Handlers has non-nil callbacks, and blocks until ctx is cancelled or
+// Handlers has non-nil callbacks, and blocks until ctx is canceled or
 // the connection terminates. Returns nil on graceful ctx-driven
 // shutdown; an error on connection failure or fatal protocol error.
 func Run(ctx context.Context, cfg Config, h Handlers) error {
@@ -122,6 +166,13 @@ func Run(ctx context.Context, cfg Config, h Handlers) error {
 			"message_id", metadata.MessageID,
 			"payload", event,
 		)
+		// Dispatched from the raw payload: the library's typed chat
+		// notification has no watch_streak field.
+		if h.OnWatchStreak != nil && subscription.Type == twitch.SubChannelChatNotification {
+			if user, streak, message, ok := watchStreak(event); ok {
+				h.OnWatchStreak(user, streak, message)
+			}
+		}
 	})
 
 	if h.OnFollow != nil {
@@ -154,27 +205,51 @@ func Run(ctx context.Context, cfg Config, h Handlers) error {
 			h.OnRaid(e.FromBroadcasterUserName, e.Viewers)
 		})
 	}
+	if h.OnCheer != nil {
+		client.OnEventChannelCheer(func(e twitch.EventChannelCheer) {
+			h.OnCheer(e.UserName, e.Bits, e.IsAnonymous)
+		})
+	}
 
-	// Written from the OnWelcome callback, which the library runs on its own read
-	// goroutine, and read after ConnectWithContext returns — hence atomic.
-	var attempted, denied atomic.Int32
+	// The library runs OnWelcome on a goroutine of its own, so the socket can
+	// close — or ctx be canceled — while a subscribe round is still running.
+	// round serializes the two: the callback holds it for the whole round, and
+	// Run takes it after ConnectWithContext returns, so the counts it reads are
+	// a finished round's and a round still pending skips itself (ended) rather
+	// than publishing a gauge for a session that is already gone.
+	var (
+		round                           sync.Mutex
+		ended                           bool
+		attempted, denied, unauthorized int32
+	)
 
 	client.OnWelcome(func(msg twitch.WelcomeMessage) {
-		// The library reconnects transparently on a session_reconnect frame, so
-		// OnWelcome can fire more than once per Run and each firing is a fresh
-		// subscribe round. Counting across rounds would let one good round mask a
-		// later wholly-refused one, and would report a subscription count that
-		// only grows.
-		attempted.Store(0)
-		denied.Store(0)
+		round.Lock()
+		defer round.Unlock()
+		if ended {
+			return
+		}
+		// OnWelcome fires once per Run: on a session_reconnect frame the library
+		// takes the new session's welcome itself and the subscriptions carry
+		// over. The counts still start from zero here, so a round only ever
+		// reports itself.
+		attempted, denied, unauthorized = 0, 0, 0
+		var missing []string
 
 		sid := msg.Payload.Session.ID
 		slog.InfoContext(ctx, "eventsub welcome received; subscribing", "session_id", sid)
 
 		sub := func(ev twitch.EventSubscription, cond map[string]string) {
-			attempted.Add(1)
-			if subscribe(ctx, cfg, sid, ev, cond) {
-				denied.Add(1)
+			attempted++
+			switch subscribe(ctx, cfg, sid, ev, cond) {
+			case refusedToken:
+				denied++
+				unauthorized++
+			case refusedScope:
+				denied++
+				if scope := requiredScope[ev]; scope != "" && !slices.Contains(missing, scope) {
+					missing = append(missing, scope)
+				}
 			}
 		}
 
@@ -216,39 +291,87 @@ func Run(ctx context.Context, cfg Config, h Handlers) error {
 				"to_broadcaster_user_id": cfg.BroadcasterUserID,
 			})
 		}
+		if h.OnCheer != nil {
+			sub(twitch.SubChannelCheer, map[string]string{
+				"broadcaster_user_id": cfg.BroadcasterUserID,
+			})
+		}
+		if h.OnWatchStreak != nil {
+			sub(twitch.SubChannelChatNotification, map[string]string{
+				// user_id is whose eyes chat is read through, and must be
+				// the token's own user: the broadcaster.
+				"broadcaster_user_id": cfg.BroadcasterUserID,
+				"user_id":             cfg.BroadcasterUserID,
+			})
+		}
 
-		held := attempted.Load() - denied.Load()
-		slog.InfoContext(ctx, "eventsub subscribe round complete", "held", held, "denied", denied.Load())
-		instrumentation.EventSubSubscriptions.Set(int(held), int(denied.Load()))
+		held := attempted - denied
+		slog.InfoContext(ctx, "eventsub subscribe round complete", "held", held, "denied", denied)
+		instrumentation.EventSubSubscriptions.Set(int(held), int(denied))
+		instrumentation.EventSubSubscriptions.SetSession(held > 0)
+		if h.OnMissingScopes != nil {
+			slices.Sort(missing)
+			h.OnMissingScopes(missing)
+		}
 	})
 
 	err := client.ConnectWithContext(ctx)
+	round.Lock()
+	defer round.Unlock()
+	ended = true
 	// The session is gone whatever ended it, so nothing is arriving until the
 	// caller redials. denied stays as the round recorded it — see the gauge's doc.
-	instrumentation.EventSubSubscriptions.Set(0, int(denied.Load()))
+	instrumentation.EventSubSubscriptions.Set(0, int(denied))
+	instrumentation.EventSubSubscriptions.SetSession(false)
+	// A canceled ctx is shutdown, whichever of the library's goroutines noticed
+	// it first — one reports nil, another "use of closed network connection".
+	if ctx.Err() != nil {
+		return nil
+	}
 	// A wholly rejected token outranks whatever closed the socket: Twitch hangs
 	// up on a subscription-less session (close code 4003), so the connection
 	// error here is a symptom and redialing would just repeat it.
-	if tokenRejected(attempted.Load(), denied.Load()) {
+	if tokenRejected(attempted, unauthorized) {
 		return fmt.Errorf("%w (connection ended: %v)", ErrUnauthorized, err)
+	}
+	// The library reports a normal close (1000) outside a reconnect as no
+	// error, but the session is just as gone: the caller reads nil as a clean
+	// shutdown and would stop redialing.
+	if err == nil {
+		return errors.New("eventsub: socket closed")
 	}
 	return err
 }
 
-// tokenRejected reports whether a subscribe round failed entirely on auth.
-// Requiring *every* attempt to have been denied keeps the partial-subscription
-// behavior this package documents: a token missing one event type's scope still
-// gets the others, and the caller keeps redialing so a later socket drop
-// recovers. Only a token that buys nothing is worth giving up on.
-func tokenRejected(attempted, denied int32) bool {
-	return attempted > 0 && denied == attempted
+// tokenRejected reports whether a subscribe round failed entirely on a refused
+// token. Requiring *every* attempt to have been a 401 keeps the
+// partial-subscription behavior this package documents: a token missing one
+// event type's scope (a 403) still gets the others, and the caller keeps
+// redialing so a later socket drop recovers. Only a token that buys nothing is
+// worth giving up on.
+func tokenRejected(attempted, unauthorized int32) bool {
+	return attempted > 0 && unauthorized == attempted
 }
+
+// subscribeResult is how Twitch answered one subscribe call.
+type subscribeResult int
+
+const (
+	subscribed subscribeResult = iota
+	// failed is any error that says nothing about the grant: a transport
+	// failure, a malformed request.
+	failed
+	// refusedToken is a 401: Twitch rejected the token itself.
+	refusedToken
+	// refusedScope is a 403: the token is valid but its grant lacks the event
+	// type's scope. A refresh keeps the original grant's scopes, so only a
+	// re-consent clears it.
+	refusedScope
+)
 
 // subscribe creates a single Twitch-side subscription. A failure is logged but
 // doesn't abort Run — losing one event type is better than losing all of them.
-// Reports whether the failure was an expired or unscoped token, which is
-// permanent until someone re-consents.
-func subscribe(ctx context.Context, cfg Config, sessionID string, ev twitch.EventSubscription, cond map[string]string) (unauthorized bool) {
+func subscribe(ctx context.Context, cfg Config, sessionID string, ev twitch.EventSubscription, cond map[string]string) subscribeResult {
 	req := twitch.SubscribeRequest{
 		SessionID:   sessionID,
 		ClientID:    cfg.ClientID,
@@ -256,6 +379,12 @@ func subscribe(ctx context.Context, cfg Config, sessionID string, ev twitch.Even
 		Event:       ev,
 		Condition:   cond,
 	}
+	timeout := cfg.subscribeTimeout
+	if timeout <= 0 {
+		timeout = defaultSubscribeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var err error
 	if cfg.subscribeURL != "" {
 		_, err = twitch.SubscribeEventUrlWithContext(ctx, req, cfg.subscribeURL)
@@ -264,10 +393,16 @@ func subscribe(ctx context.Context, cfg Config, sessionID string, ev twitch.Even
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "eventsub subscribe failed", "err", fmt.Errorf("event %s: %w", ev, err))
-		return isUnauthorized(err)
+		switch {
+		case isUnauthorized(err):
+			return refusedToken
+		case isForbidden(err):
+			return refusedScope
+		}
+		return failed
 	}
 	slog.InfoContext(ctx, "eventsub subscribed", "event", string(ev))
-	return false
+	return subscribed
 }
 
 // isUnauthorized reports whether Twitch rejected the token on a subscribe call.
@@ -276,4 +411,33 @@ func subscribe(ctx context.Context, cfg Config, sessionID string, ev twitch.Even
 // exposing a typed error or the status code.
 func isUnauthorized(err error) bool {
 	return err != nil && strings.Contains(err.Error(), unauthorizedStatus)
+}
+
+// isForbidden reports whether Twitch refused a subscribe call for a missing
+// scope, matched on the status line for the same reason isUnauthorized is.
+func isForbidden(err error) bool {
+	return err != nil && strings.Contains(err.Error(), forbiddenStatus)
+}
+
+// watchStreak reads a channel.chat.notification event and reports the chatter,
+// their streak and the notice's message text when it is a watch_streak notice
+// that names both a chatter and a streak.
+func watchStreak(event string) (username string, streak int, message string, ok bool) {
+	var e struct {
+		NoticeType  string `json:"notice_type"`
+		ChatterName string `json:"chatter_user_name"`
+		Message     struct {
+			Text string `json:"text"`
+		} `json:"message"`
+		WatchStreak *struct {
+			StreakCount int `json:"streak_count"`
+		} `json:"watch_streak"`
+	}
+	if err := json.Unmarshal([]byte(event), &e); err != nil {
+		return "", 0, "", false
+	}
+	if e.NoticeType != "watch_streak" || e.WatchStreak == nil || e.ChatterName == "" || e.WatchStreak.StreakCount <= 0 {
+		return "", 0, "", false
+	}
+	return e.ChatterName, e.WatchStreak.StreakCount, e.Message.Text, true
 }

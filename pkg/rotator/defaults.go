@@ -72,19 +72,27 @@ var defaultLeftMessages = []Message{
 var defaultPromoLeftMessages = []Message{
 	{Text: "🎁 Send a gift → warp us to a random moment", Platforms: []string{PlatformTikTok}, Weight: 3},
 	{Text: "Gift the stream, change what's on screen", Platforms: []string{PlatformTikTok}, Weight: 2},
-	{Text: "Interactive chat is coming to YouTube soon", Platforms: []string{PlatformYouTube}},
 	{Text: "Somewhere on a road across America"},
 	{Text: "Every mile of this was actually driven"},
 }
 
+// otherStreams are the platforms that point their viewers at the YouTube
+// stream: everywhere but YouTube itself, and Twitch, which hosts the other
+// full broadcast.
+var otherStreams = []string{PlatformFacebook, PlatformTikTok, PlatformInstagram}
+
 // defaultRightMessages are the command-hint lines for the right corner. All are
-// platform-neutral (!location and !timewarp are both in the YouTube allowlist).
-// Weight 2 makes the follow and !location hints twice as likely as the rest.
+// platform-neutral (!location and !timewarp are both in the YouTube allowlist)
+// except the own-platform call to action, worded in each platform's verb as in
+// defaultPromoRightMessages, and the YouTube pointer on otherStreams. Weight 2
+// makes the call to action and the !location hint twice as likely as the rest.
 var defaultRightMessages = []Message{
-	{Text: "Don't forget to follow :)", Weight: 2},
+	{Text: "Don't forget to follow :)", Platforms: []string{PlatformTwitch, PlatformFacebook, PlatformTikTok, PlatformInstagram}, Weight: 2},
+	{Text: "Don't forget to subscribe :)", Platforms: []string{PlatformYouTube}, Weight: 2},
 	{Text: "Try running `!location`", Weight: 2},
 	{Text: "Try running `!timewarp`"},
 	{Text: "Streaming 24 hours a day"},
+	{Text: "Now available on `!youtube`", Platforms: otherStreams},
 }
 
 // defaultPromoRightMessages replace the full command-hint right pool in
@@ -93,11 +101,15 @@ var defaultRightMessages = []Message{
 // to action, worded in that platform's verb (YouTube subscribes, TikTok
 // follows) so the two corners never advertise the same action at once.
 //
+// The YouTube pointer names the channel rather than `!youtube`: this pool
+// shows where a typed command gets no visible reply.
+//
 // Mixed with the live date line at render time — the info !date returns.
 var defaultPromoRightMessages = []Message{
 	{Text: "Driving across America, 24 hours a day"},
 	{Text: "Subscribe to ride along", Platforms: []string{PlatformYouTube}},
 	{Text: "Follow to ride along", Platforms: []string{PlatformTikTok, PlatformInstagram}},
+	{Text: "Now available on YouTube: @adanalife_", Platforms: otherStreams},
 	{Text: "Slow-TV from the open road — just the drive"},
 	{Text: "Real dashcam footage, streaming nonstop"},
 }

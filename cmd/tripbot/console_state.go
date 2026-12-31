@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/adanalife/tripbot/pkg/eventbus"
-	"github.com/adanalife/tripbot/pkg/feature"
 	"github.com/adanalife/tripbot/pkg/obs/beds"
+	"github.com/adanalife/tripbot/pkg/server"
 )
 
 // consoleStateTick is how often the bed and flag state are re-read for a change.
@@ -24,7 +24,7 @@ const consoleStateHeartbeat = 30 * time.Second
 // every change, so the console holds them instead of polling GET /api/audio and
 // GET /api/flags. It reads the same bed store and flag client those endpoints
 // do, so every path that changes either — a console click, `!audio`, the audio
-// watchdog, an album advance, a flag edited in the database — is covered
+// watchdog, a fallback album advance, a flag edited in the database — is covered
 // without each one having to remember to publish.
 func (t *Tripbot) publishConsoleState(ctx context.Context) {
 	var bedGate, flagGate changeGate
@@ -38,7 +38,7 @@ func (t *Tripbot) publishConsoleState(ctx context.Context) {
 			}
 		}
 		if t.flagClient != nil {
-			if flags := featureFlags(t.flagClient.Snapshot(ctx)); flagGate.due(flags, now) {
+			if flags := server.FeatureFlags(t.flagClient.Snapshot(ctx)); flagGate.due(flags, now) {
 				eventbus.EmitFeatureFlags(ctx, t.cfg.Environment, t.cfg.Platform, flags)
 			}
 		}
@@ -66,7 +66,7 @@ func (g *changeGate) due(v any, now time.Time) bool {
 }
 
 // audioBed reads the store the way GET /api/audio does, minus the option lists
-// and SomaFM's song (a network read, not store state).
+// and the radio's song (a network read, not store state).
 func audioBed(platform string, s *beds.Store) eventbus.AudioBed {
 	bed, _ := s.Current()
 	playing, track := s.Playing()
@@ -76,41 +76,18 @@ func audioBed(platform string, s *beds.Store) eventbus.AudioBed {
 		Playing:      string(playing),
 		Station:      s.Station(),
 		Voicing:      s.Voicing(),
-		Album:        s.Album(),
 		PlayingAlbum: s.PlayingAlbum(),
-		Shuffle:      s.Shuffle(),
 	}
-	if playing != beds.SomaFM {
+	if playing != beds.Radio {
 		out.Track = beds.TrackTitle(track)
 	}
 	if sw, ok := s.Pending(); ok {
 		out.Pending = &eventbus.AudioBedSwitch{
 			Bed:     string(sw.Bed),
 			Station: sw.Station,
-			Album:   sw.Album,
 			Voicing: sw.Voicing,
 			At:      sw.At.UTC().Format(time.RFC3339Nano),
 		}
-	}
-	return out
-}
-
-// featureFlags converts the flag client's snapshot to the wire shape, the same
-// fields GET /api/flags serves.
-func featureFlags(snap []feature.Flag) []eventbus.FeatureFlag {
-	out := make([]eventbus.FeatureFlag, 0, len(snap))
-	for _, f := range snap {
-		ff := eventbus.FeatureFlag{
-			Key:                 f.Key,
-			Description:         f.Description,
-			Enabled:             f.Enabled,
-			EnabledForUsernames: f.EnabledForUsernames,
-			EnabledForRoles:     f.EnabledForRoles,
-		}
-		if !f.TargetRemovalDate.IsZero() {
-			ff.TargetRemovalDate = f.TargetRemovalDate.UTC().Format(time.RFC3339)
-		}
-		out = append(out, ff)
 	}
 	return out
 }

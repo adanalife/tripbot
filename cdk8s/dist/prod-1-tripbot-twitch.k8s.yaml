@@ -41,6 +41,8 @@ spec:
   selector:
     matchLabels:
       app: tripbot-twitch
+  strategy:
+    type: Recreate
   template:
     metadata:
       annotations:
@@ -59,7 +61,7 @@ spec:
                 name: tripbot-database-creds
             - secretRef:
                 name: sentry-tripbot
-                optional: true
+                optional: false
             - secretRef:
                 name: tripbot-twitch-creds
             - secretRef:
@@ -70,7 +72,7 @@ spec:
             - secretRef:
                 name: tripbot-discord-bot-token
                 optional: true
-          image: adanalife/tripbot:5.25.1
+          image: adanalife/tripbot:6.36.0
           imagePullPolicy: IfNotPresent
           livenessProbe:
             httpGet:
@@ -101,6 +103,9 @@ spec:
               drop:
                 - ALL
           volumeMounts:
+            - mountPath: /opt/tripbot/assets/radio
+              name: radio-stations
+              readOnly: true
             - mountPath: /opt/tripbot/assets/music-index
               name: music-index
               readOnly: true
@@ -118,7 +123,7 @@ spec:
                 name: tripbot-twitch-config
             - secretRef:
                 name: tripbot-database-creds
-          image: adanalife/tripbot:5.25.1
+          image: adanalife/tripbot-migrate:6.36.0
           imagePullPolicy: IfNotPresent
           name: migrate
           resources:
@@ -140,6 +145,10 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       volumes:
+        - name: radio-stations
+          secret:
+            optional: true
+            secretName: tripbot-radio-stations
         - configMap:
             name: obs-music-index
             optional: true
@@ -168,7 +177,7 @@ spec:
       containers:
         - args:
             - manifest
-            - adanalife/tripbot:5.25.1
+            - adanalife/tripbot:6.36.0
           image: gcr.io/go-containerregistry/crane:v0.21.7
           name: image-gate
           resources:
@@ -208,3 +217,29 @@ spec:
   selector:
     app: tripbot-twitch
   type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: tripbot-twitch
+    app.kubernetes.io/part-of: tripbot
+  name: tripbot-twitch
+  namespace: prod-1
+spec:
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: prod-1
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 8080
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: tripbot-twitch
+  policyTypes:
+    - Ingress

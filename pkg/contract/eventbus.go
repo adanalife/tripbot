@@ -143,6 +143,9 @@ var (
 		{"reply", refType("ChatReply"), false},
 		{"message_type", strType(), false},
 		{"color", strType(), false},
+		{"video_id", intType(), false},
+		{"video_file", strType(), false},
+		{"video_ts_sec", numType(), false},
 		{"emitted_at", dateType(), true},
 	}
 	chatReplyFields = []field{
@@ -176,6 +179,13 @@ var (
 		{"gift_count", intType(), false},
 		{"is_anonymous", boolType(), false},
 		{"message", strType(), false},
+		{"followers", intType(), false},
+		{"account_created_at", dateType(), false},
+		{"broadcaster_type", strType(), false},
+		{"avatar_url", strType(), false},
+		{"miles", numType(), false},
+		{"guesses", intType(), false},
+		{"guesses_correct", intType(), false},
 		{"emitted_at", dateType(), true},
 	}
 	viewerCountFields = []field{
@@ -226,17 +236,14 @@ var (
 		{"playing", strType(), true},
 		{"station", strType(), true},
 		{"voicing", strType(), true},
-		{"album", strType(), false},
 		{"playing_album", strType(), false},
 		{"track", strType(), false},
-		{"shuffle", boolType(), true},
 		{"pending", refType("AudioBedSwitch"), false},
 		{"emitted_at", dateType(), true},
 	}
 	audioBedSwitchFields = []field{
 		{"bed", strType(), true},
 		{"station", strType(), false},
-		{"album", strType(), false},
 		{"voicing", strType(), false},
 		{"at", dateType(), true},
 	}
@@ -248,6 +255,20 @@ var (
 		{"emote_only", boolType(), true},
 		{"unique_only", boolType(), true},
 		{"emitted_at", dateType(), true},
+	}
+	chatHeldFields = []field{
+		{"platform", strType(), true},
+		{"held", arrayType(refType("HeldMessage")), true},
+		{"emitted_at", dateType(), true},
+	}
+	heldMessageFields = []field{
+		{"message_id", strType(), true},
+		{"author", strType(), true},
+		{"author_id", strType(), true},
+		{"text", strType(), true},
+		{"category", strType(), true},
+		{"level", intType(), true},
+		{"held_at", dateType(), true},
 	}
 	featureFlagsFields = []field{
 		{"platform", strType(), true},
@@ -300,6 +321,8 @@ var envelopeFields = map[string][]field{
 	"AudioBed":          audioBedFields,
 	"AudioBedSwitch":    audioBedSwitchFields,
 	"ChatMode":          chatModeFields,
+	"ChatHeld":          chatHeldFields,
+	"HeldMessage":       heldMessageFields,
 	"FeatureFlags":      featureFlagsFields,
 	"FeatureFlag":       featureFlagFields,
 	"YoutubeBroadcast":  youtubeBroadcastFields,
@@ -377,6 +400,13 @@ func eventbusContract() orderedObject {
 				{"stream", "TRIPBOT_CHAT_MODE"},
 				{"schema", objectSchema("ChatMode", chatModeFields)},
 			}},
+			{"chat_held", orderedObject{
+				{"subject", "tripbot.{env}.chat.held.{platform}"},
+				{"wildcard", "tripbot.{env}.chat.held.*"},
+				{"transport", "jetstream"},
+				{"stream", "TRIPBOT_CHAT_HELD"},
+				{"schema", objectSchema("ChatHeld", chatHeldFields)},
+			}},
 			{"flags_snapshot", orderedObject{
 				{"subject", "tripbot.{env}.flags.snapshot.{platform}"},
 				{"wildcard", "tripbot.{env}.flags.snapshot.*"},
@@ -403,6 +433,7 @@ func eventbusContract() orderedObject {
 			{"ChatReply", objectSchema("ChatReply", chatReplyFields)},
 			{"AudioBedSwitch", objectSchema("AudioBedSwitch", audioBedSwitchFields)},
 			{"FeatureFlag", objectSchema("FeatureFlag", featureFlagFields)},
+			{"HeldMessage", objectSchema("HeldMessage", heldMessageFields)},
 		}},
 	}
 }

@@ -67,9 +67,12 @@ type chatUser interface {
 // a RequiresSubscriber command runs ungated — bounded there by the v1 allowlist
 // instead.
 //
+// The follower gate applies only when followGate is set (the
+// emergency.follower_gate switch).
+//
 // The admin and mod gates are silent unless the command sets AdminDeniedMsg,
 // where the follower and subscriber gates always explain themselves.
-func (cmd *Command) checkAccess(ctx context.Context, platform string, user chatUser, say func(string)) (ok bool, refused string) {
+func (cmd *Command) checkAccess(ctx context.Context, platform string, followGate bool, user chatUser, say func(string)) (ok bool, refused string) {
 	if cmd.RequiresAdmin && !user.IsAdmin() {
 		if cmd.AdminDeniedMsg != "" {
 			say(cmd.AdminDeniedMsg)
@@ -82,7 +85,7 @@ func (cmd *Command) checkAccess(ctx context.Context, platform string, user chatU
 		}
 		return false, events.RefusedModGate
 	}
-	if followerGatingEnabled && cmd.RequiresFollow && !user.HasCommandAvailable(ctx) {
+	if followGate && cmd.RequiresFollow && !user.HasCommandAvailable(ctx) {
 		say(followerMsg)
 		return false, events.RefusedFollowGate
 	}
@@ -108,8 +111,14 @@ func (su sessionUser) HasCommandAvailable(ctx context.Context) bool {
 func (su sessionUser) IsSubscriber() bool {
 	return su.cfg.UserIsCompedSubscriber(su.u.Username) || su.s.IsSubscriber(*su.u)
 }
+
+// IsAdmin is the platform's own word that the sender is the channel owner.
+// It reads the flag the gateway set from the sender's user id, never the
+// username: display names are free to pick on most platforms, so a name
+// compare would hand the admin commands to whoever renamed themselves after
+// the channel.
 func (su sessionUser) IsAdmin() bool {
-	return su.cfg.UserIsAdmin(su.u.Username)
+	return su.u.Broadcaster
 }
 
 // IsMod is the broadcaster or anyone the platform flagged as a moderator on
@@ -122,8 +131,19 @@ func (su sessionUser) IsMod() bool {
 // the alias, state shortcut, or misspelling as the viewer wrote it — which the
 // command_run event keeps when it differs from the canonical trigger.
 func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *users.User, params []string) {
-	incChatCommandCounter(cmd.Trigger)
-	if ok, refused := cmd.checkAccess(ctx, a.platform(), sessionUser{a.Cfg, a.Sessions, user}, func(m string) { a.Reply(ctx, m) }); !ok {
+	// A message with no bang ("hi", "where is this", "no audio") was said to
+	// the room, and the bot answering it doesn't make it a command: it is
+	// conversation, which the chat log already holds, so it counts as no
+	// command and leaves no command_run. findCommand hands back a banged typed
+	// for every form that addresses the bot ("! miles", "1miles", a lone "help").
+	organic := !strings.HasPrefix(typed, "!")
+	if organic {
+		ctx = context.WithValue(ctx, organicKey{}, true)
+	} else {
+		incChatCommandCounter(cmd.Trigger)
+	}
+	followGate := cmd.RequiresFollow && a.emergency(ctx, followerGateFlagKey)
+	if ok, refused := cmd.checkAccess(ctx, a.platform(), followGate, sessionUser{a.Cfg, a.Sessions, user}, func(m string) { a.Reply(ctx, m) }); !ok {
 		a.recordRefusal(ctx, events.CommandRefusal{
 			Username: user.Username,
 			Command:  cmd.Trigger,
@@ -150,7 +170,7 @@ func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *us
 	cmd.Handler(ctx, user, params)
 	instrumentation.ChatCommandDuration.Observe(cmd.Trigger, time.Since(start).Seconds())
 
-	if *refused {
+	if *refused || organic {
 		return
 	}
 	if typed == cmd.Trigger {
@@ -164,6 +184,10 @@ func (a *App) dispatch(ctx context.Context, cmd *Command, typed string, user *us
 		Detail:   *detail,
 	})
 }
+
+// organicKey marks a dispatch of a bangless message: chat the bot answered,
+// which leaves no command_run and no command_refused.
+type organicKey struct{}
 
 // runDetailKey carries the per-dispatch slot setRunDetail fills with what a
 // handler answered, for the command_run row.
@@ -197,11 +221,37 @@ func withReplyParent(ctx context.Context, messageID string) context.Context {
 	return context.WithValue(ctx, replyParentKey{}, messageID)
 }
 
+// askerKey carries the display name of the chatter a dispatch is answering, so
+// App.Reply can credit them on the reply overlay.
+type askerKey struct{}
+
+// noRepliesKey marks a non-mod's command run while the no-replies switch is
+// on, so Reply stays silent for it.
+type noRepliesKey struct{}
+
+func withAsker(ctx context.Context, username string) context.Context {
+	return context.WithValue(ctx, askerKey{}, username)
+}
+
 // Reply posts msg as a reply to the message ctx is answering — the inbound
 // line HandleMessage stashed — or as a plain Say when ctx carries none: a timed
 // job, a test, or a platform whose inbound has no message ids. Handlers reach
 // chat through this so a viewer can tell which answer is theirs.
+//
+// Where the platform has no chat to post to, an answer to a chatter also goes
+// to the reply overlay. Chat still gets it: the send drops, but the console
+// mirror in front of it is how the answer reaches the admin console.
+//
+// A ctx marked by the no-replies switch sends nothing, overlay included: the
+// overlay is that platform's reply, and moving a flood onto it would put the
+// flood on the broadcast.
 func (a *App) Reply(ctx context.Context, msg string) {
+	if ctx.Value(noRepliesKey{}) != nil {
+		return
+	}
+	if asker, ok := ctx.Value(askerKey{}).(string); ok && a.repliesOnScreen {
+		a.Onscreens.ShowReply(ctx, asker, strings.TrimPrefix(msg, "/me "))
+	}
 	if parent, ok := ctx.Value(replyParentKey{}).(string); ok {
 		a.Chat.Reply(parent, msg)
 		return
@@ -219,6 +269,43 @@ func withRefusalMark(ctx context.Context) (context.Context, *bool) {
 	return context.WithValue(ctx, refusalMarkKey{}, refused), refused
 }
 
+// stampAiring puts the clip on screen, and the playhead into it, onto a chat
+// line about to go out — what lets a console reader see what the chatter was
+// reacting to. Current() is the cached notion of what's playing, no I/O.
+// An instance with no video source leaves the fields empty.
+func (a *App) stampAiring(line *eventbus.ChatMessage) {
+	if a.Video == nil {
+		return
+	}
+	cur := a.Video.Current()
+	if cur.ID == 0 {
+		return
+	}
+	line.VideoID = cur.ID
+	line.VideoFile = cur.File()
+	secs := a.Video.CurrentProgress().Seconds()
+	line.VideoTsSec = &secs
+}
+
+// recordChat appends a chat line, stamp and all, to the chat log. Best-effort:
+// the line is already on the bus, so a failed insert is logged and dropped.
+func (a *App) recordChat(ctx context.Context, line eventbus.ChatMessage) {
+	if a.Events == nil {
+		return
+	}
+	err := a.Events.ChatLine(ctx, events.ChatLine{
+		Username:  line.Username,
+		UserID:    line.UserID,
+		MessageID: line.MessageID,
+		Text:      line.Text,
+		VideoID:   line.VideoID,
+		TsSec:     line.VideoTsSec,
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "error recording chat line", "err", err, "username", line.Username)
+	}
+}
+
 // recordRefusal writes a command_refused event, stamping whatever clip is
 // airing so a refusal can be read back against what was on screen. Best-effort:
 // the viewer already got their answer in chat, so a failed insert is logged and
@@ -233,7 +320,7 @@ func (a *App) recordRefusal(ctx context.Context, r events.CommandRefusal) {
 	if refused, ok := ctx.Value(refusalMarkKey{}).(*bool); ok {
 		*refused = true
 	}
-	if a.Events == nil {
+	if a.Events == nil || ctx.Value(organicKey{}) != nil {
 		return
 	}
 	// Current() is the cached notion of what's playing — no I/O, because a
@@ -371,8 +458,9 @@ func (a *App) findCommand(message string) (*Command, string, []string) {
 		// spaceless variant: "!gotowyoming" is a registered trigger with its
 		// first param glued on. Runs after the fuzzy pass so a close
 		// misspelling ("!gotoo") stays a typo of !goto rather than becoming
-		// "!goto o".
-		if cmd, rest := a.splitSpaceless(command); cmd != nil {
+		// "!goto o". Only a state name counts as the glued-on param:
+		// "!staterequest" is an unknown command, not "!state request".
+		if cmd, rest := a.splitSpaceless(command); cmd != nil && stateGuessParams("!"+rest, params) != nil {
 			slog.Info("split spaceless command", "text", command, "command", cmd.Trigger)
 			return cmd, command, append([]string{rest}, params...)
 		}
@@ -468,6 +556,12 @@ func fuzzyStateName(guess string) string {
 }
 
 func (a *App) runCommand(ctx context.Context, user *users.User, message string) {
+	// Checked before any lookup so a flood of viewer commands costs no reply,
+	// no event row, and no on-screen effect.
+	mod := sessionUser{u: user}.IsMod()
+	if !mod && a.emergency(ctx, modsOnlyFlagKey) {
+		return
+	}
 	// parse for otel span attribute (only set for !-prefixed commands)
 	msg := normalizeCommandPrefix(strings.TrimSpace(message))
 	split := strings.Split(msg, " ")
@@ -483,11 +577,34 @@ func (a *App) runCommand(ctx context.Context, user *users.User, message string) 
 	// which differs from the canonical trigger the dispatch span records under
 	// chat.command, and it is set even when nothing resolves — which is how a
 	// trace shows a typo'd command going nowhere.
+	cmd, typed, params := a.findCommand(message)
+
+	// A leading "1" is only an unshifted "!" when it lands on a command the
+	// bot has: "1location" is, "1st time here" is someone talking to the room
+	// and leaves no trace as a command.
+	if cmd == nil && strings.HasPrefix(strings.TrimSpace(message), "1") && a.unindexedCommand(command) == nil {
+		return
+	}
+
 	if strings.HasPrefix(command, "!") {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("chat.command.typed", command))
 	}
 
-	cmd, typed, params := a.findCommand(message)
+	// Plain chat that resolves to nothing does nothing below, so it spends no
+	// cooldown or budget.
+	if cmd == nil && !strings.HasPrefix(command, "!") {
+		return
+	}
+	// Nor does chat the bot merely answers ("hi everyone", "guess what"): a
+	// room saying hello to a raid must not use up the budget its commands need.
+	addressed := cmd == nil || strings.HasPrefix(typed, "!")
+	if !mod && addressed && !a.admitCommand(ctx, user.Username, time.Now()) {
+		return
+	}
+	if !mod && a.emergency(ctx, noRepliesFlagKey) {
+		ctx = context.WithValue(ctx, noRepliesKey{}, true)
+	}
+
 	if cmd != nil {
 		a.dispatch(ctx, cmd, typed, user, params)
 		return
@@ -496,9 +613,8 @@ func (a *App) runCommand(ctx context.Context, user *users.User, message string) 
 	if strings.HasPrefix(command, "!") {
 		// A viewer reaching for a command this bot doesn't have is chat traffic,
 		// not an application fault: a typo, or a trigger they know from another
-		// channel's bot (!watchtime showed up in prod this way). At Error level
-		// every distinct token becomes its own Sentry issue and draws down the
-		// free-tier budget; the command_refused event below is the durable
+		// channel's bot. At Error level every distinct token becomes its own
+		// Sentry issue and draws down the free-tier budget; the command_refused event below is the durable
 		// record of what people try, so Info is enough here.
 		reason := events.RefusedUnknown
 		if a.unindexedCommand(command) != nil {
@@ -565,7 +681,7 @@ type IncomingMessage struct {
 	// MessageType is the platform's word for a line it singles out (Twitch's
 	// "user_intro" for a first-timer), carried onto the event bus for display.
 	MessageType string
-	// Color is the sender's chosen name colour ("#RRGGBB"), carried onto the
+	// Color is the sender's chosen name color ("#RRGGBB"), carried onto the
 	// event bus for display; empty when the platform reports none.
 	Color string
 	// Moderator, Subscriber, and Broadcaster are the sender's role in this
@@ -585,6 +701,9 @@ type IncomingMessage struct {
 	// Text. Only Twitch reports either.
 	Badges map[string]int
 	Emotes []eventbus.Emote
+	// ReceivedAt is when the gateway received the message, zero when it
+	// doesn't say.
+	ReceivedAt time.Time
 }
 
 // HandleMessage processes one inbound chat message: records it (Loki + the
@@ -598,6 +717,9 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 
 	// increment the Prometheus counter
 	instrumentation.ChatMessages.Inc()
+	if !msg.ReceivedAt.IsZero() {
+		instrumentation.ChatWait.Observe(a.Platform, time.Since(msg.ReceivedAt).Seconds())
+	}
 
 	// Tally for the chat-rate sample. Every inbound message counts — commands
 	// and bots' messages included, since the per-tick total is an aggregate
@@ -606,13 +728,21 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 		a.ChatCounter.Add()
 	}
 
+	// The skip-chat-log switch keeps ordinary chat (anything not addressed to
+	// the bot with a bang) out of the log and chat_lines; the bus copy below
+	// still goes out for the console's chat pane.
+	skipLog := a.emergency(ctx, skipChatLogFlagKey) &&
+		!strings.HasPrefix(normalizeCommandPrefix(strings.TrimSpace(msg.Text)), "!")
+
 	// emit chat line to Loki via OTel
-	mylog.ChatMsg(msg.User, a.Cfg.ChannelName, msg.Text)
+	if !skipLog {
+		mylog.ChatMsg(msg.User, a.Cfg.ChannelName, msg.Text)
+	}
 
 	// mirror the chat line onto the event bus so live consumers (the admin
 	// panel's chat pane) see it. Original-case username + text, matching the
 	// Loki line above; fire-and-forget, no-op when NATS is unconfigured.
-	eventbus.EmitChatMessage(ctx, a.Cfg.Environment, eventbus.ChatMessage{
+	line := eventbus.ChatMessage{
 		Platform:    a.Platform,
 		Username:    msg.User,
 		UserID:      msg.UserID,
@@ -626,13 +756,23 @@ func (a *App) HandleMessage(ctx context.Context, msg IncomingMessage) {
 		Reply:       msg.Reply,
 		MessageType: msg.MessageType,
 		Color:       msg.Color,
-	})
+	}
+	a.stampAiring(&line)
+	eventbus.EmitChatMessage(ctx, a.Cfg.Environment, line)
+	if !skipLog {
+		a.recordChat(ctx, line)
+	}
 
 	// resolve the sender, then run any command. The original casing goes
 	// through: runCommand folds only the trigger token for matching.
 	user := a.chatUser(ctx, msg.User, msg.UserID)
 	user.Moderator = msg.Moderator
-	a.runCommand(withReplyParent(ctx, msg.MessageID), user, msg.Text)
+	user.Broadcaster = msg.Broadcaster
+	if a.Ignores != nil && a.Ignores.Ignored(msg.UserID, msg.User) {
+		span.SetAttributes(attribute.Bool("chat.ignored", true))
+		return
+	}
+	a.runCommand(withAsker(withReplyParent(ctx, msg.MessageID), msg.User), user, msg.Text)
 }
 
 // chatUser resolves a sender to the user the command path runs as.

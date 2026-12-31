@@ -53,7 +53,7 @@ func TestAnalyze_CleanTrackAllKept(t *testing.T) {
 }
 
 // A single digit-flipped point (longitude off by ~1 degree, ~53 miles in 5s)
-// is rejected, then interpolated back from its neighbours.
+// is rejected, then interpolated back from its neighbors.
 func TestAnalyze_DigitFlipRejectedThenInterpolated(t *testing.T) {
 	clips := []clip{
 		at("a", 0, 40.0000, -111.0000),
@@ -127,7 +127,7 @@ func TestAnalyze_ParkedGapRecoveryNotRejected(t *testing.T) {
 
 // Two eastward spikes where the smaller one (earlier in film order) is masked
 // on the first detection pass — its detour looks normal only because its
-// neighbour is also displaced. Once the bigger spike is corrected, the smaller
+// neighbor is also displaced. Once the bigger spike is corrected, the smaller
 // one is exposed and caught on a later pass. Verifies analyze converges rather
 // than needing repeated runs.
 func TestAnalyze_ConvergesOnMaskedOutlier(t *testing.T) {
@@ -215,5 +215,16 @@ func TestDashes(t *testing.T) {
 	}
 	if got := dashes(); got != "" {
 		t.Errorf("dashes() = %q, want empty", got)
+	}
+}
+
+func TestByCorpusSplitsRuns(t *testing.T) {
+	clips := []clip{{id: 1, corpus: "s1"}, {id: 2, corpus: "s1"}, {id: 3, corpus: "s2"}, {id: 4, corpus: "s2fast"}}
+	runs := byCorpus(clips)
+	if len(runs) != 3 || len(runs[0]) != 2 || runs[1][0].id != 3 || runs[2][0].id != 4 {
+		t.Fatalf("byCorpus = %+v, want [s1 s1] [s2] [s2fast]", runs)
+	}
+	if byCorpus(nil) != nil {
+		t.Error("byCorpus(nil) should be nil")
 	}
 }

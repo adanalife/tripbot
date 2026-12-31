@@ -65,6 +65,30 @@ def test_each_component_has_deployment_and_service(env, comp, platform):
     assert "Service" in kinds, f"{env}-{comp}-{platform} missing Service"
 
 
+# prod-1's app dist is frozen at its release pin (task cdk8s:synth), so the
+# policy shape is asserted on the envs that re-synth from HEAD.
+@pytest.mark.parametrize(
+    "env,comp,platform",
+    [t for t in _env_components() if t[0] != "prod-1"],
+    ids=lambda v: str(v),
+)
+def test_http_port_admits_only_own_namespace_and_monitoring(env, comp, platform):
+    """The /api writes are unauthenticated, so the pod's HTTP port admits only
+    its own namespace and monitoring. Ingress-only: egress must stay open."""
+    name = f"{comp}-{platform}"
+    (pol,) = _by_kind(_objects(f"{env}-{name}"), "NetworkPolicy")
+    spec = pol["spec"]
+    assert spec["policyTypes"] == ["Ingress"]
+    assert spec["podSelector"] == {"matchLabels": {"app": name}}
+    (rule,) = spec["ingress"]
+    allowed = {
+        peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
+        for peer in rule["from"]
+    }
+    assert allowed == {ENVS[env].namespace, "monitoring"}
+    assert rule["ports"] == [{"port": 8080, "protocol": "TCP"}]
+
+
 @pytest.mark.parametrize("env,platform", ENV_PLATFORM_PAIRS, ids=lambda v: str(v))
 @pytest.mark.parametrize("comp", ["tripbot"])
 def test_obs_websocket_addr_is_platform_scoped(env, comp, platform):
@@ -98,6 +122,15 @@ def test_prod_pinned_others_float(env, platform):
     else:
         assert tag == ENVS[env].image_tag
         assert container["imagePullPolicy"] == "Always"
+        # The schema image rides tripbot's tag: same release, no pin of its
+        # own. Floating envs only — prod's dist is frozen at its pin, so a
+        # construct change reaches it at the next bump.
+        migrate = next(
+            c
+            for c in dep["spec"]["template"]["spec"]["initContainers"]
+            if c["name"] == "migrate"
+        )
+        assert migrate["image"] == f"adanalife/tripbot-migrate:{tag}"
 
 
 @pytest.mark.parametrize("env", list(ENV_PLATFORMS))
@@ -343,3 +376,15 @@ def test_stage_obs_feeders_colocate_with_obs():
     assert any(t.get("key") == "dana.lol/rpi5" for t in spec.get("tolerations", []))
     # ... but carries no independent rpi5 board pull.
     assert not _prefers_rpi5(spec)
+
+
+@pytest.mark.parametrize(
+    "env,platform",
+    [p for p in ENV_PLATFORM_PAIRS if p[0] != "prod-1"],
+    ids=lambda v: str(v),
+)
+def test_tripbot_never_runs_two_pods_through_a_rollout(env, platform):
+    """Two tripbots on one platform both save viewers' lifetime miles as
+    absolute values, and the last writer erases the other's accrual."""
+    (dep,) = _by_kind(_objects(f"{env}-tripbot-{platform}"), "Deployment")
+    assert dep["spec"]["strategy"] == {"type": "Recreate"}

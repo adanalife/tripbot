@@ -3,6 +3,8 @@ package users
 import (
 	"context"
 	"errors"
+	"github.com/adanalife/tripbot/pkg/viewstats"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/database/testdb"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/scoreboards"
+	"github.com/google/uuid"
 )
 
 // TestSessions_ConcurrentAccess hammers the session map and the leaderboard
@@ -100,7 +103,7 @@ func TestLogin_SelfHealsAfterFindOrCreateFailure(t *testing.T) {
 
 	s := New(testConf, noopChatterSource{})
 
-	// A cancelled context stands in for a transient DB outage.
+	// A canceled context stands in for a transient DB outage.
 	failing, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -206,7 +209,7 @@ func TestCorrectMiles(t *testing.T) {
 		seedUsers(t, db, User{Username: "offline", Miles: 10})
 
 		s := New(testConf, noopChatterSource{})
-		got, err := s.CorrectMiles(ctx, "offline", -4)
+		got, _, err := s.CorrectMiles(ctx, "offline", -4)
 		if err != nil {
 			t.Fatalf("CorrectMiles: %v", err)
 		}
@@ -227,13 +230,13 @@ func TestCorrectMiles(t *testing.T) {
 		db := testdb.New(t)
 		seedUsers(t, db, User{Username: "unreadable", Miles: 10})
 
-		// A cancelled context is the cheapest real query failure: the row
+		// A canceled context is the cheapest real query failure: the row
 		// exists, so FindOrCreate can only be failing on the lookup.
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
 		s := New(testConf, noopChatterSource{})
-		got, err := s.CorrectMiles(ctx, "unreadable", -4)
+		got, _, err := s.CorrectMiles(ctx, "unreadable", -4)
 		if !errors.Is(err, ErrLookupFailed) {
 			t.Fatalf("want ErrLookupFailed, got %v", err)
 		}
@@ -256,7 +259,7 @@ func TestCorrectMiles(t *testing.T) {
 
 		s := New(testConf, noopChatterSource{})
 		s.LoginIfNecessary(ctx, "online")
-		if _, err := s.CorrectMiles(ctx, "online", 12); err != nil {
+		if _, _, err := s.CorrectMiles(ctx, "online", 12); err != nil {
 			t.Fatalf("CorrectMiles: %v", err)
 		}
 
@@ -318,6 +321,58 @@ func TestCorrectMiles(t *testing.T) {
 			t.Errorf("expected the monthly board floored at 0, got %v", got)
 		}
 	})
+
+	t.Run("a clawback larger than the lifetime total is clamped at zero", func(t *testing.T) {
+		db := testdb.New(t)
+		ctx := context.Background()
+		seedUsers(t, db, User{Username: "overdrawn", Miles: 30})
+
+		s := New(testConf, noopChatterSource{})
+		total, applied, err := s.CorrectMiles(ctx, "overdrawn", -50)
+		if err != nil {
+			t.Fatalf("CorrectMiles: %v", err)
+		}
+		if total != 0 || applied != -30 {
+			t.Errorf("got total %v applied %v, want 0 and -30", total, applied)
+		}
+		stored, err := Find(ctx, testConf.Platform, "overdrawn")
+		if err != nil {
+			t.Fatalf("Find: %v", err)
+		}
+		if stored.Miles != 0 {
+			t.Errorf("expected 0 miles persisted, got %v", stored.Miles)
+		}
+	})
+
+	t.Run("a balance already below zero is not credited by a clawback", func(t *testing.T) {
+		db := testdb.New(t)
+		ctx := context.Background()
+		seedUsers(t, db, User{Username: "negative", Miles: -5})
+
+		s := New(testConf, noopChatterSource{})
+		total, applied, err := s.CorrectMiles(ctx, "negative", -10)
+		if err != nil {
+			t.Fatalf("CorrectMiles: %v", err)
+		}
+		if total != -5 || applied != 0 {
+			t.Errorf("got total %v applied %v, want -5 and 0", total, applied)
+		}
+	})
+}
+
+func TestClampClawback(t *testing.T) {
+	for _, tc := range []struct{ balance, delta, want float32 }{
+		{100, 20, 20},   // a credit is never clamped
+		{100, -20, -20}, // a clawback within the balance lands whole
+		{30, -50, -30},  // a larger one removes exactly the balance
+		{0, -10, 0},     // nothing to remove
+		{-5, -10, 0},    // a negative balance must not turn into a credit
+		{-5, 10, 10},    // a credit to a negative balance lands whole
+	} {
+		if got := clampClawback(tc.balance, tc.delta); got != tc.want {
+			t.Errorf("clampClawback(%v, %v) = %v, want %v", tc.balance, tc.delta, got, tc.want)
+		}
+	}
 }
 
 // CheckpointMiles banks the session's accrual mid-session so a crash can't take
@@ -389,6 +444,51 @@ func TestCheckpointMiles(t *testing.T) {
 	}
 }
 
+// A session past 24h keeps accruing miles, and writes one session_over_24h
+// event however many checkpoints and the logout see it. A known bot writes
+// none.
+func TestLongSession(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+
+	s := New(testConf, noopChatterSource{})
+	s.LoginIfNecessary(ctx, "lurker")
+	s.LoginIfNecessary(ctx, "knownbot")
+	s.mu.Lock()
+	s.loggedIn["lurker"].LoggedIn = time.Now().Add(-30 * time.Hour)
+	s.loggedIn["knownbot"].LoggedIn = time.Now().Add(-30 * time.Hour)
+	s.loggedIn["knownbot"].IsBot = true
+	s.mu.Unlock()
+
+	s.CheckpointMiles(ctx)
+	s.CheckpointMiles(ctx)
+	s.LogoutIfNecessary(ctx, "lurker")
+	s.LogoutIfNecessary(ctx, "knownbot")
+
+	stored, err := Find(ctx, testConf.Platform, "lurker")
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	// 30h at 0.1mi/3min
+	if stored.Miles < 59.9 || stored.Miles > 60.1 {
+		t.Errorf("expected 60 miles, got %v", stored.Miles)
+	}
+
+	count := func(username string) int64 {
+		var n int64
+		if err := db.Model(&events.Event{}).Where("username = ? AND event = ?", username, "session_over_24h").Count(&n).Error; err != nil {
+			t.Fatalf("counting events: %v", err)
+		}
+		return n
+	}
+	if n := count("lurker"); n != 1 {
+		t.Errorf("expected 1 session_over_24h event, got %d", n)
+	}
+	if n := count("knownbot"); n != 0 {
+		t.Errorf("expected no session_over_24h event for a known bot, got %d", n)
+	}
+}
+
 // UpdateSession only logs in the chatters missing from the session, so a
 // reconcile tick's work scales with arrivals rather than audience size. An
 // already-logged-in chatter must not be logged in a second time: that would
@@ -398,20 +498,14 @@ func TestUpdateSession_OnlyLogsInNewChatters(t *testing.T) {
 	seedUsers(t, db, User{Username: "regular", NumVisits: 7})
 	ctx := context.Background()
 
-	rec := &recordingChatterSource{}
 	s := New(testConf, chatterSetSource{
-		recordingChatterSource: rec,
+		recordingChatterSource: &recordingChatterSource{},
 		chatters:               map[string]struct{}{"regular": {}, "newcomer": {}},
 	})
 	s.loggedIn["regular"] = &User{Username: "regular", Platform: testConf.Platform, NumVisits: 7, LoggedIn: time.Now()}
 
 	s.UpdateSession(ctx)
 
-	// login() consults the chatter source once per login, so one lookup means
-	// newcomer alone went through it.
-	if rec.subCalls != 1 {
-		t.Errorf("expected 1 login, got %d subscriber lookups", rec.subCalls)
-	}
 	if !s.isLoggedIn("newcomer") {
 		t.Error("expected the new chatter to be logged in")
 	}
@@ -421,5 +515,235 @@ func TestUpdateSession_OnlyLogsInNewChatters(t *testing.T) {
 	}
 	if regular.NumVisits != 7 {
 		t.Errorf("visits = %d, want 7 (a second login would have counted another)", regular.NumVisits)
+	}
+}
+
+// logout works from the live session entry, not the caller's copy: the
+// UpdateSession tick and Shutdown hand it a snapshot that a checkpoint (or a
+// correction) can overtake before logout runs, and saving the snapshot's miles
+// would overwrite what the checkpoint banked.
+func TestLogout_StaleSnapshotDoesNotUndoACheckpoint(t *testing.T) {
+	testdb.New(t)
+	ctx := context.Background()
+
+	s := New(testConf, noopChatterSource{})
+	s.LoginIfNecessary(ctx, "overtaken")
+	s.mu.Lock()
+	s.loggedIn["overtaken"].LoggedIn = time.Now().Add(-10 * time.Hour)
+	s.mu.Unlock()
+
+	stale, _ := s.get("overtaken")
+	s.CheckpointMiles(ctx)
+	banked, err := Find(ctx, testConf.Platform, "overtaken")
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+
+	s.logout(ctx, stale.Username)
+
+	final, err := Find(ctx, testConf.Platform, "overtaken")
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	if banked.Miles < 15 || banked.Miles-final.Miles > 0.1 {
+		t.Errorf("logout undid the checkpoint: banked %v, saved %v", banked.Miles, final.Miles)
+	}
+}
+
+// Two logouts racing for one session (Shutdown against a reconcile tick) close
+// it once: one logout event, one addition to the monthly board.
+func TestLogout_TwiceClosesTheSessionOnce(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+
+	s := New(testConf, noopChatterSource{})
+	s.LoginIfNecessary(ctx, "twice")
+	s.mu.Lock()
+	s.loggedIn["twice"].LoggedIn = time.Now().Add(-10 * time.Hour)
+	s.mu.Unlock()
+
+	stale, _ := s.get("twice")
+	s.logout(ctx, stale.Username)
+	s.logout(ctx, stale.Username)
+
+	var logoutEvents []events.Event
+	if err := db.Where("username = ? AND event = ?", "twice", "logout").Find(&logoutEvents).Error; err != nil {
+		t.Fatalf("reading events: %v", err)
+	}
+	if len(logoutEvents) != 1 {
+		t.Errorf("expected 1 logout event, got %d", len(logoutEvents))
+	}
+	stored, err := Find(ctx, testConf.Platform, "twice")
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	if score := stored.GetScore(ctx, scoreboards.CurrentMilesScoreboard()); score < 15 || score > 25 {
+		t.Errorf("expected ~20 miles on the monthly board once, got %v", score)
+	}
+}
+
+// TestHasCommandAvailable_PersistsAcrossCopies drives the gate the way chat
+// does: each message works on a fresh copy from get, so a grant only counts if
+// it reaches the live session entry.
+func TestHasCommandAvailable_PersistsAcrossCopies(t *testing.T) {
+	s := New(testConf, noopChatterSource{})
+	s.loggedIn["lurker"] = &User{Username: "lurker", lastCmd: time.Now().AddDate(0, 0, -1)}
+	ctx := context.Background()
+
+	first, _ := s.get("lurker")
+	if !s.HasCommandAvailable(ctx, &first) {
+		t.Fatal("first command of the day was refused")
+	}
+	second, _ := s.get("lurker")
+	if s.HasCommandAvailable(ctx, &second) {
+		t.Fatal("second command within 24h was granted")
+	}
+}
+
+// The command path runs on a copy of the session entry, so a !location reveal
+// has to reach the live entry for the viewer's next !guess to see it.
+func TestSetLastLocationTime_PersistsAcrossCopies(t *testing.T) {
+	s := New(testConf, noopChatterSource{})
+	s.loggedIn["peeker"] = &User{Username: "peeker", lastLocation: time.Now().AddDate(0, 0, -1)}
+	ctx := context.Background()
+
+	first, _ := s.get("peeker")
+	s.SetLastLocationTime(&first)
+	second, _ := s.get("peeker")
+	if second.HasGuessCommandAvailable(ctx, time.Time{}) {
+		t.Fatal("!guess allowed straight after a !location reveal")
+	}
+}
+
+// A reconcile tick logs every arrival in together and every departure out
+// together, and each viewer ends up exactly where a one-at-a-time login and
+// logout would have left them: the visit counted, the session's miles on the
+// users row and the monthly board, and a login/logout pair sharing a session
+// ID. A name the username column cannot hold is left out without costing the
+// rest of the batch.
+func TestUpdateSession_BatchesArrivalsAndDepartures(t *testing.T) {
+	db := testdb.New(t)
+	seedUsers(t, db, User{Username: "returning", NumVisits: 7, Miles: 3})
+	ctx := context.Background()
+
+	tooLong := strings.Repeat("x", 65)
+	chatters := map[string]struct{}{"returning": {}, "brandnew": {}, tooLong: {}}
+	source := chatterSetSource{recordingChatterSource: &recordingChatterSource{}, chatters: chatters}
+	s := New(testConf, source)
+
+	s.UpdateSession(ctx)
+
+	if s.LoggedInCount() != 2 || s.isLoggedIn(tooLong) {
+		t.Fatalf("expected the two storable chatters logged in, got %d", s.LoggedInCount())
+	}
+	for name, wantVisits := range map[string]uint16{"returning": 8, "brandnew": 2} {
+		stored, err := Find(ctx, testConf.Platform, name)
+		if err != nil {
+			t.Fatalf("Find %s: %v", name, err)
+		}
+		if stored.NumVisits != wantVisits {
+			t.Errorf("%s: visits = %d, want %d", name, stored.NumVisits, wantVisits)
+		}
+		if live, _ := s.get(name); live.ID != stored.ID || live.Miles != stored.Miles {
+			t.Errorf("%s: session entry %+v does not match its row", name, live)
+		}
+	}
+	if created, _ := Find(ctx, testConf.Platform, "brandnew"); created.FirstSeen.IsZero() || created.DateCreated.IsZero() {
+		t.Errorf("a new arrival's first_seen/date_created were not stamped: %+v", created)
+	}
+
+	// ten hours in chat at 0.1mi/3min is ~20 miles each
+	s.mu.Lock()
+	sessionIDs := map[string]uuid.UUID{}
+	for name, live := range s.loggedIn {
+		live.LoggedIn = time.Now().Add(-10 * time.Hour)
+		sessionIDs[name] = live.sessionID
+	}
+	s.mu.Unlock()
+
+	clear(chatters)
+	s.UpdateSession(ctx)
+
+	if s.LoggedInCount() != 0 {
+		t.Fatalf("expected everyone logged out, got %d", s.LoggedInCount())
+	}
+	for name, seeded := range map[string]float32{"returning": 3, "brandnew": 0} {
+		stored, err := Find(ctx, testConf.Platform, name)
+		if err != nil {
+			t.Fatalf("Find %s: %v", name, err)
+		}
+		if earned := stored.Miles - seeded; earned < 15 || earned > 25 {
+			t.Errorf("%s: expected ~20 session miles banked, got %v", name, earned)
+		}
+		if score := stored.GetScore(ctx, scoreboards.CurrentMilesScoreboard()); score < 15 || score > 25 {
+			t.Errorf("%s: expected ~20 miles on the monthly board, got %v", name, score)
+		}
+		var paired []events.Event
+		if err := db.Where("username = ? AND session_id = ?", name, sessionIDs[name]).Order("id").Find(&paired).Error; err != nil {
+			t.Fatalf("reading events: %v", err)
+		}
+		if len(paired) != 2 || paired[0].Event != "login" || paired[1].Event != "logout" {
+			t.Errorf("%s: expected one login and one logout on the session, got %+v", name, paired)
+		}
+	}
+}
+
+// A checkpoint banks every session in one pass, each with its own miles.
+func TestCheckpointMiles_BanksEachSessionItsOwnMiles(t *testing.T) {
+	testdb.New(t)
+	ctx := context.Background()
+
+	s := New(testConf, noopChatterSource{})
+	s.LoginIfNecessary(ctx, "long")
+	s.LoginIfNecessary(ctx, "short")
+	s.mu.Lock()
+	s.loggedIn["long"].LoggedIn = time.Now().Add(-10 * time.Hour)
+	s.loggedIn["short"].LoggedIn = time.Now().Add(-5 * time.Hour)
+	s.mu.Unlock()
+
+	s.CheckpointMiles(ctx)
+
+	for name, want := range map[string]float32{"long": 20, "short": 10} {
+		stored, err := Find(ctx, testConf.Platform, name)
+		if err != nil {
+			t.Fatalf("Find %s: %v", name, err)
+		}
+		score := stored.GetScore(ctx, scoreboards.CurrentMilesScoreboard())
+		if stored.Miles < want-1 || stored.Miles > want+1 || score < want-1 || score > want+1 {
+			t.Errorf("%s: banked %v miles and %v on the board, want ~%v on both", name, stored.Miles, score, want)
+		}
+	}
+}
+
+// audienceSource is a ChatterSource whose only real answer is the audience.
+type audienceSource struct {
+	noopChatterSource
+	audience viewstats.Audience
+}
+
+func (a audienceSource) Audience() viewstats.Audience { return a.audience }
+
+// The audience tick writes a row only when a count was reported, and never a
+// chatter total: this instance did not count chatters.
+func TestSampleAudience_WritesOnlyAReportedReading(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	rows := func() (n int64, nullCount int64) {
+		t.Helper()
+		if err := db.Raw(`SELECT COUNT(*), COUNT(*) FILTER (WHERE count IS NULL AND viewers = 8)
+			FROM viewer_samples`).Row().Scan(&n, &nullCount); err != nil {
+			t.Fatalf("read viewer_samples: %v", err)
+		}
+		return n, nullCount
+	}
+
+	New(testConf, audienceSource{}).SampleAudience(ctx)
+	if n, _ := rows(); n != 0 {
+		t.Fatalf("an unreported audience wrote %d rows, want 0", n)
+	}
+
+	New(testConf, audienceSource{audience: viewstats.Audience{Count: 8, Live: true, Reported: true}}).SampleAudience(ctx)
+	if n, nullCount := rows(); n != 1 || nullCount != 1 {
+		t.Fatalf("rows = %d (%d with 8 viewers and no chatter total), want 1 and 1", n, nullCount)
 	}
 }

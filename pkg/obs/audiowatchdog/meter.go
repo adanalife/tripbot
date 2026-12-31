@@ -79,7 +79,7 @@ func (m *VolumeMeter) Level() (db float64, fresh bool) {
 }
 
 // Run maintains the OBS WebSocket connection and updates the latest level
-// until ctx is cancelled. On any disconnect it waits meterReconnectDelay and
+// until ctx is canceled. On any disconnect it waits meterReconnectDelay and
 // reconnects. Intended to run as its own goroutine.
 func (m *VolumeMeter) Run(ctx context.Context) {
 	slog.InfoContext(ctx, "obs volume meter started", "input", m.inputName)
@@ -97,7 +97,7 @@ func (m *VolumeMeter) Run(ctx context.Context) {
 }
 
 // connectAndConsume opens one subscribed connection and drains its event
-// stream until the connection drops or ctx is cancelled. Returns so Run can
+// stream until the connection drops or ctx is canceled. Returns so Run can
 // reconnect.
 func (m *VolumeMeter) connectAndConsume(ctx context.Context) {
 	client, err := obs.Dial(ctx, goobs.WithEventSubscriptions(
@@ -152,9 +152,9 @@ func (m *VolumeMeter) heldClient() (*goobs.Client, error) {
 }
 
 // MediaInputState returns the OBS media state string for a media-source input
-// (e.g. "OBS_MEDIA_STATE_PLAYING") over the meter's held connection. The
-// same answer obs.GetMediaInputState gives, without a connection of its own —
-// which matters because the watchdog asks every tick, all day.
+// (e.g. "OBS_MEDIA_STATE_PLAYING") over the meter's held connection rather
+// than dialing per call, which matters because the watchdog asks every tick,
+// all day.
 func (m *VolumeMeter) MediaInputState(_ context.Context, inputName string) (string, error) {
 	client, err := m.heldClient()
 	if err != nil {

@@ -216,11 +216,11 @@ func TestTrackChangeRow(t *testing.T) {
 			nil,              // extra_miles_earned
 			nil,              // video_id: the audio belongs to the stream
 			nil,              // video_ts_sec
-			`{"from":"somafm","to":"album","cause":"fallback"}`, // meta
+			`{"from":"radio","to":"album","cause":"fallback"}`, // meta
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 
-	m := TrackChangeMeta{From: "somafm", To: "album", Cause: "fallback"}
+	m := TrackChangeMeta{From: "radio", To: "album", Cause: "fallback"}
 	if err := TrackChange(context.Background(), &c.TripbotConfig{Platform: "twitch"}, m); err != nil {
 		t.Fatal(err)
 	}

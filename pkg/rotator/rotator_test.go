@@ -145,6 +145,12 @@ func TestDefaultConfigForFiltersAndClearsScoping(t *testing.T) {
 			t.Errorf("YouTube prefill included a Twitch-only line: %q", m.Text)
 		}
 	}
+	// YouTube's call to action is "subscribe"; "follow" is every other platform's.
+	for _, m := range yt.Right.Messages {
+		if strings.Contains(m.Text, "follow") {
+			t.Errorf("YouTube prefill asks viewers to follow: %q", m.Text)
+		}
+	}
 	// TikTok's gift lines are scoped to TikTok, so they belong in its prefill and
 	// nowhere else.
 	var tiktokGift, youtubeGift bool
@@ -174,5 +180,34 @@ func TestDefaultConfigIsolatesCallers(t *testing.T) {
 	first.Left.Messages[0].Text = "scribbled"
 	if got := DefaultConfig().Left.Messages[0].Text; got != original {
 		t.Errorf("mutating a returned config changed the defaults: %q", got)
+	}
+}
+
+// TestDefaultsPointAtYouTubeFromTheOtherStreams: the right corner sends viewers
+// to the YouTube stream everywhere but on YouTube itself and on Twitch, as a
+// command where the bot can answer and as the channel's name where it can't.
+func TestDefaultsPointAtYouTubeFromTheOtherStreams(t *testing.T) {
+	mentions := func(msgs []Message, want string) bool {
+		for _, m := range msgs {
+			if strings.Contains(m.Text, want) {
+				return true
+			}
+		}
+		return false
+	}
+	for platform, want := range map[string]bool{
+		PlatformFacebook: true, PlatformTikTok: true, PlatformInstagram: true,
+		PlatformTwitch: false, PlatformYouTube: false,
+	} {
+		right := DefaultConfigFor(platform).Right
+		if got := mentions(right.Messages, "`!youtube`"); got != want {
+			t.Errorf("%s command pool names !youtube = %v, want %v", platform, got, want)
+		}
+		if got := mentions(right.PromoMessages, "YouTube: @adanalife_"); got != want {
+			t.Errorf("%s promo pool names the channel = %v, want %v", platform, got, want)
+		}
+		if mentions(right.PromoMessages, "!youtube") {
+			t.Errorf("%s promo pool names a command nobody can see answered", platform)
+		}
 	}
 }

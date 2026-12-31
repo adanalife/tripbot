@@ -25,13 +25,18 @@ type Video interface {
 	// false when that clip has no per-moment track worth believing, and the
 	// caller falls back to the clip's single fix.
 	PlayheadLocation(ctx context.Context) (vid video.Video, at video.Moment, ok bool)
-	// PlayheadVelocity reports which way and how fast the van is travelling at
+	// Playhead returns the clip on screen and how far into it the playhead is.
+	Playhead(ctx context.Context) (video.Video, time.Duration)
+	// SetMark writes a viewer's mark on a moment (a star or a trim report).
+	SetMark(ctx context.Context, m video.Mark) error
+	// PlayheadVelocity reports which way and how fast the van is traveling at
 	// the playhead. v.Moving is false when the van is sitting still, so the
 	// caller says so instead of naming a direction; ok is false when the clip
 	// has no track to measure along.
 	PlayheadVelocity(ctx context.Context) (v video.Velocity, ok bool)
-	// FindRandomByState returns a random video filmed in the given US state.
-	// Returns terrors.ErrNoFootageForState when no rows match.
+	// FindRandomByState returns a random video filmed in the given US state,
+	// from the live corpora. Returns terrors.ErrNoFootageForState when no
+	// rows match.
 	FindRandomByState(ctx context.Context, state string) (video.Video, error)
 	// FindNextDaytime returns the next daytime clip filmed on a later day than
 	// `after` — the "skip to the next morning" target behind !daytime. Returns
@@ -47,11 +52,18 @@ type Video interface {
 // App.Video, so the nil guards below cover that brief startup window. Tests
 // inject their own Video fake rather than realVideo, so the guards only ever
 // fire pre-install.
-type realVideo struct{ player *video.Player }
+type realVideo struct {
+	player *video.Player
+	// corpora is the live set the pickers draw from (cfg.Corpora).
+	corpora []string
+}
 
-// NewVideoAdapter builds the production Video adapter around p. cmd/tripbot
-// assigns the result onto App.Video once the Player is constructed.
-func NewVideoAdapter(p *video.Player) Video { return realVideo{player: p} }
+// NewVideoAdapter builds the production Video adapter around p, drawing picks
+// from the live corpora. cmd/tripbot assigns the result onto App.Video once
+// the Player is constructed.
+func NewVideoAdapter(p *video.Player, corpora []string) Video {
+	return realVideo{player: p, corpora: corpora}
+}
 
 func (r realVideo) Current() video.Video {
 	if r.player == nil {
@@ -84,6 +96,17 @@ func (r realVideo) PlayheadLocation(ctx context.Context) (video.Video, video.Mom
 	return vid, at, ok
 }
 
+func (r realVideo) Playhead(ctx context.Context) (video.Video, time.Duration) {
+	if r.player == nil {
+		return video.Video{}, 0
+	}
+	return r.player.Playhead(ctx)
+}
+
+func (r realVideo) SetMark(ctx context.Context, m video.Mark) error {
+	return video.SetMark(ctx, m)
+}
+
 func (r realVideo) PlayheadVelocity(ctx context.Context) (video.Velocity, bool) {
 	if r.player == nil {
 		return video.Velocity{}, false
@@ -93,9 +116,9 @@ func (r realVideo) PlayheadVelocity(ctx context.Context) (video.Velocity, bool) 
 }
 
 func (r realVideo) FindRandomByState(ctx context.Context, state string) (video.Video, error) {
-	return video.FindRandomByState(ctx, state)
+	return video.FindRandomByState(ctx, state, r.corpora)
 }
 
 func (r realVideo) FindNextDaytime(ctx context.Context, after video.Video) (video.Video, error) {
-	return video.FindNextDaytime(ctx, after)
+	return video.FindNextDaytime(ctx, after, r.corpora)
 }

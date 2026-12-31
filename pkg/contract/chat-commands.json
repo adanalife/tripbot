@@ -121,9 +121,37 @@
       ]
     },
     {
+      "trigger": "!elevation",
+      "aliases": [
+        "!altitude"
+      ],
+      "requires_follow": true,
+      "platforms": [
+        "facebook",
+        "instagram",
+        "tiktok",
+        "twitch",
+        "youtube"
+      ]
+    },
+    {
       "trigger": "!facebook",
       "aliases": [
         "!fb"
+      ],
+      "platforms": [
+        "facebook",
+        "instagram",
+        "tiktok",
+        "twitch",
+        "youtube"
+      ]
+    },
+    {
+      "trigger": "!favorite",
+      "aliases": [
+        "!fav",
+        "!bookmark"
       ],
       "platforms": [
         "facebook",
@@ -261,6 +289,17 @@
       ]
     },
     {
+      "trigger": "!lastmonth",
+      "aliases": [
+        "!lastleaderboard",
+        "!lastlb"
+      ],
+      "requires_follow": true,
+      "platforms": [
+        "twitch"
+      ]
+    },
+    {
       "trigger": "!leaderboard",
       "aliases": [
         "!monthlyleaderboard",
@@ -268,7 +307,8 @@
         "!mlb",
         "!ldb",
         "!ldbd",
-        "!top"
+        "!top",
+        "!leader"
       ],
       "requires_follow": true,
       "platforms": [
@@ -284,6 +324,7 @@
         "!where",
         "!loc",
         "!loclistion",
+        "!map",
         "where is this",
         "where is this?"
       ],
@@ -313,9 +354,22 @@
     {
       "trigger": "!miles",
       "aliases": [
-        "!points"
+        "!points",
+        "!watchtime",
+        "!mileage",
+        "!milage"
       ],
       "requires_follow": true,
+      "platforms": [
+        "twitch"
+      ]
+    },
+    {
+      "trigger": "!realmiles",
+      "aliases": [
+        "!odometer"
+      ],
+      "requires_subscriber": true,
       "platforms": [
         "twitch"
       ]
@@ -361,6 +415,18 @@
       ]
     },
     {
+      "trigger": "!similar",
+      "aliases": [
+        "!seenthis",
+        "!lookalike",
+        "!dejavu"
+      ],
+      "requires_follow": true,
+      "platforms": [
+        "twitch"
+      ]
+    },
+    {
       "trigger": "!skip",
       "requires_follow": true,
       "platforms": [
@@ -383,12 +449,6 @@
         "tiktok",
         "twitch",
         "youtube"
-      ]
-    },
-    {
-      "trigger": "!somafm",
-      "platforms": [
-        "twitch"
       ]
     },
     {
@@ -491,6 +551,16 @@
       ]
     },
     {
+      "trigger": "!trim",
+      "platforms": [
+        "facebook",
+        "instagram",
+        "tiktok",
+        "twitch",
+        "youtube"
+      ]
+    },
+    {
       "trigger": "!twitter",
       "platforms": [
         "facebook",
@@ -530,7 +600,9 @@
     {
       "trigger": "!weather",
       "aliases": [
-        "!meteo"
+        "!meteo",
+        "!temp",
+        "!temperature"
       ],
       "requires_follow": true,
       "platforms": [

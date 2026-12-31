@@ -1,0 +1,58 @@
+---
+name: fuzz
+
+# Weekly + on-demand, not a per-PR gate: testing.yml runs each Fuzz* target's
+# seed corpus as ordinary tests, and this is the only place the fuzzer itself
+# generates inputs.
+on:
+  schedule:
+    - cron: '23 10 * * 3' # Wednesdays 10:23 UTC
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: How long to fuzz each target (a Go duration)
+        default: 1m
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Fuzz every target
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '1m' }}
+        run: ./scripts/fuzz.sh
+      # A crasher is a file under testdata/fuzz/; committing it makes the input
+      # a permanent seed that testing.yml replays.
+      - name: Keep the crashers
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashers
+          path: pkg/**/testdata/fuzz/
+          if-no-files-found: ignore
+
+  # A cron run notifies nobody otherwise.
+  notify:
+    needs: fuzz
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
+    steps:
+      - name: Alert Discord on failure
+        if: env.DISCORD_WEBHOOK != ''
+        continue-on-error: true
+        uses: Ilshidur/action-discord@0.4.0
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          args: 'Weekly fuzz run failed for [{{ EVENT_PAYLOAD.repository.full_name }}]({{ EVENT_PAYLOAD.repository.html_url }}): [run log]({{ RUN_URL }})'

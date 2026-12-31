@@ -3,6 +3,7 @@ package instrumentation
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -23,9 +24,15 @@ var (
 		// the 4-query GetScore chain).
 		0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 	)
+	chatWait = mustHistogram(
+		"tripbot_chat_wait_seconds",
+		"How long an inbound chat message waited between the gateway receiving it and tripbot starting to handle it, in seconds, labeled by service_platform. Chat is handled one message at a time, so a flood or a slow command shows up here as a growing wait, never as an error. Recorded only for messages the gateway stamps with a receive time.",
+		0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+	)
 	tripbotEvents             = mustCounter("tripbot_events_total", "Total rows written to the events table, labeled by event and by service_platform. Every kind in the event taxonomy counts here — logins, logouts, follows, command runs, deploys, watchdog transitions, state crossings.")
-	announcements             = mustCounter("tripbot_announcements_total", "Total viewer-milestone shouts posted to chat, labeled by kind (follow|sub|gift|resub|raid) and by service_platform. Pairs with tripbot_events_total to cover the one leg of the EventSub path nothing else watches: a notice that persists its row but never lands a shout means outbound chat is wedged. A shout's only other trace is ordinary bot chat text, which no query can tell apart from any other line the bot says without matching on its wording.")
-	backgroundAudioSelections = mustCounter("tripbot_background_audio_selections_total", "Total background-audio bed switches, labeled by bed (somafm|carhum|album) and platform — answers what the stream has been playing and how often it changes")
+	announcements             = mustCounter("tripbot_announcements_total", "Total viewer-milestone shouts posted to chat, labeled by kind (follow|sub|gift|resub|raid|cheer) and by service_platform. Pairs with tripbot_events_total to cover the one leg of the EventSub path nothing else watches: a notice that persists its row but never lands a shout means outbound chat is wedged. A shout's only other trace is ordinary bot chat text, which no query can tell apart from any other line the bot says without matching on its wording.")
+	chatSendsShed             = mustCounter("tripbot_chat_sends_shed_total", "Total outbound chat lines dropped unsent because the send queue was full, labeled by kind (background for the rotating chatter and follow thank-yous, reply for everything else) and by service_platform. Sends are paced to the platform's rate limit, so this rises when the bot has more to say than the platform lets it; background lines go first, and kind=reply above 0 means viewers' commands went unanswered.")
+	backgroundAudioSelections = mustCounter("tripbot_background_audio_selections_total", "Total background-audio bed switches, labeled by bed (radio|carhum) and platform — answers what the stream has been playing and how often it changes")
 	scoreboardWrites          = mustCounter("tripbot_scoreboard_writes_total", "Total successful scoreboard score writes, labeled by scoreboard")
 	twitchSubscribers         = mustGauge("twitch_subscribers_total", "Current number of Twitch channel subscribers")
 	twitchFollowers           = mustGauge("twitch_followers_total", "Current number of Twitch channel followers")
@@ -67,12 +74,20 @@ var ChatCommands = chatCommandsCounter{counter: chatCommands}
 // time.Since(start).Seconds() right after the handler returns.
 var ChatCommandDuration = commandDurationHistogram{h: chatCommandDuration}
 
+// ChatWait exposes the chat-wait histogram. Record by calling
+// ChatWait.Observe(platform, seconds) as a message's handling starts.
+var ChatWait = chatWaitHistogram{h: chatWait}
+
 // Events exposes the events-table counter. Record by calling
 // Events.Inc(event, platform) right after the row is persisted — the platform
 // is stamped as a datapoint attribute because service.platform lives only on
 // the OTel resource, so without it a dashboard cannot break the rate down by
 // encoder and a per-platform selector silently matches nothing.
 var Events = eventsCounter{counter: tripbotEvents}
+
+// ChatSendsShed exposes the shed-send counter. Record by calling
+// ChatSendsShed.Inc(platform, kind) where a queued line is dropped.
+var ChatSendsShed = chatSendsShedCounter{counter: chatSendsShed}
 
 // Announcements exposes the chat-shout counter. Record by calling
 // Announcements.Inc(platform, kind) right after the Say, so the count reflects
@@ -216,6 +231,12 @@ func (d commandDurationHistogram) Observe(command string, seconds float64) {
 	d.h.Record(context.Background(), seconds, metric.WithAttributes(attribute.String("command", command)))
 }
 
+type chatWaitHistogram struct{ h metric.Float64Histogram }
+
+func (c chatWaitHistogram) Observe(platform string, seconds float64) {
+	c.h.Record(context.Background(), seconds, platformAttr(platform))
+}
+
 type eventsCounter struct{ counter metric.Int64Counter }
 
 func (e eventsCounter) Inc(event, platform string) {
@@ -227,6 +248,13 @@ type announcementsCounter struct{ counter metric.Int64Counter }
 
 func (a announcementsCounter) Inc(platform, kind string) {
 	a.counter.Add(context.Background(), 1,
+		metric.WithAttributes(attribute.String("kind", kind)), platformAttr(platform))
+}
+
+type chatSendsShedCounter struct{ counter metric.Int64Counter }
+
+func (c chatSendsShedCounter) Inc(platform, kind string) {
+	c.counter.Add(context.Background(), 1,
 		metric.WithAttributes(attribute.String("kind", kind)), platformAttr(platform))
 }
 
@@ -257,8 +285,20 @@ func (a twitchAudienceGauges) SetFollowers(n int64) {
 
 type twitchConnectionGauge struct{ gauge metric.Int64Gauge }
 
+// twitchChatState is the last value Set wrote, for in-process readers (the
+// /health/deps check): 0 before any poll has reported, then 1 down / 2 up.
+var twitchChatState atomic.Int32
+
 func (t twitchConnectionGauge) Set(connected bool) {
 	t.gauge.Record(context.Background(), b2i(connected))
+	twitchChatState.Store(1 + int32(b2i(connected)))
+}
+
+// Connected is the last state Set recorded. reported is false until the first
+// poll has answered, which is "not judged yet" rather than "down".
+func (twitchConnectionGauge) Connected() (connected, reported bool) {
+	s := twitchChatState.Load()
+	return s == 2, s != 0
 }
 
 type twitchTokenExpiryGauge struct{ gauge metric.Int64Gauge }
@@ -340,6 +380,26 @@ type eventsubSubscriptionsGauge struct{ gauge metric.Int64Gauge }
 func (e eventsubSubscriptionsGauge) Set(held, denied int) {
 	e.record("ok", held)
 	e.record("denied", denied)
+}
+
+// eventsubSessionState is the last session state Run reported, for in-process
+// readers (the /health/deps check): 0 before the first welcome, then 1 down /
+// 2 up. Set only by a finished subscribe round and by the session ending, never
+// by the boot-time gauge publish, so a pod that hasn't dialed yet is "not judged".
+var eventsubSessionState atomic.Int32
+
+// SetSession records whether an EventSub session is up: true after a subscribe
+// round that held at least one subscription, false once the session ends or a
+// round was wholly denied.
+func (eventsubSubscriptionsGauge) SetSession(up bool) {
+	eventsubSessionState.Store(1 + int32(b2i(up)))
+}
+
+// Session is the last state SetSession recorded. reported is false until the
+// first round has finished, which is "not judged yet" rather than "down".
+func (eventsubSubscriptionsGauge) Session() (up, reported bool) {
+	s := eventsubSessionState.Load()
+	return s == 2, s != 0
 }
 
 func (e eventsubSubscriptionsGauge) record(result string, n int) {
@@ -425,6 +485,7 @@ func b2i(b bool) int64 {
 }
 
 func mustCounter(name, desc string) metric.Int64Counter {
+	register(name, "counter")
 	c, err := meter.Int64Counter(name, metric.WithDescription(desc))
 	if err != nil {
 		panic(err)
@@ -433,6 +494,7 @@ func mustCounter(name, desc string) metric.Int64Counter {
 }
 
 func mustGauge(name, desc string) metric.Int64Gauge {
+	register(name, "gauge")
 	g, err := meter.Int64Gauge(name, metric.WithDescription(desc))
 	if err != nil {
 		panic(err)
@@ -441,6 +503,7 @@ func mustGauge(name, desc string) metric.Int64Gauge {
 }
 
 func mustHistogram(name, desc string, buckets ...float64) metric.Float64Histogram {
+	register(name, "histogram")
 	opts := []metric.Float64HistogramOption{metric.WithDescription(desc)}
 	if len(buckets) > 0 {
 		opts = append(opts, metric.WithExplicitBucketBoundaries(buckets...))
@@ -453,6 +516,7 @@ func mustHistogram(name, desc string, buckets ...float64) metric.Float64Histogra
 }
 
 func mustFloat64Gauge(name, desc string) metric.Float64Gauge {
+	register(name, "gauge")
 	g, err := meter.Float64Gauge(name, metric.WithDescription(desc))
 	if err != nil {
 		panic(err)

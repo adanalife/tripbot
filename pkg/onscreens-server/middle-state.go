@@ -21,11 +21,12 @@ import (
 const middleStateStreamName = "TRIPBOT_ONSCREENS_MIDDLE"
 
 // EnsureMiddleStateStream idempotently declares the middle-text state stream.
-// Call it once at startup before the first show/hide is handled — a core
+// Call it at startup before the first show/hide is handled, and after every
+// NATS reconnect (a restart can wipe the stream) — a core
 // publish to a subject no stream covers is silently uncaptured, so the stream
 // has to exist before the first command for restore-on-restart to have
 // anything to read. No-op when js is nil (NATS off / JetStream unavailable);
-// the overlay then degrades to its previous behaviour (text lost on restart).
+// the overlay then degrades to its previous behavior (text lost on restart).
 func EnsureMiddleStateStream(ctx context.Context, js jetstream.JetStream, env string) error {
 	if js == nil {
 		return nil
@@ -69,6 +70,18 @@ func publishMiddleState(ctx context.Context, env, platform, msg string, showing 
 	if err := conn.Publish(subj, payload); err != nil {
 		slog.ErrorContext(ctx, "middle state publish failed", "err", err, "subject", subj)
 	}
+}
+
+// RepersistMiddleText publishes the overlay's in-memory content + visibility to
+// the last-value cache. Run it after a NATS reconnect has re-declared the
+// streams: a restart that wiped storage leaves the cache empty until the next
+// show/hide, and the in-memory state is the newest there is. Holds
+// middleExpiryMu like show/hide do, so it can't publish over a newer state.
+func (s *Server) RepersistMiddleText(ctx context.Context) {
+	s.middleExpiryMu.Lock()
+	defer s.middleExpiryMu.Unlock()
+	v := s.MiddleText.view()
+	publishMiddleState(ctx, s.cfg.Environment, s.cfg.Platform, v.Content, v.IsShowing)
 }
 
 // readMiddleState reads the last-value cache back: the content + visibility

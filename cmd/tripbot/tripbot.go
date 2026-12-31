@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/achievements"
+	"github.com/adanalife/tripbot/pkg/bedprefs"
 	"github.com/adanalife/tripbot/pkg/bootstrap"
 	"github.com/adanalife/tripbot/pkg/chatbot"
 	c "github.com/adanalife/tripbot/pkg/config/tripbot"
@@ -20,6 +22,7 @@ import (
 	"github.com/adanalife/tripbot/pkg/eventsub"
 	"github.com/adanalife/tripbot/pkg/feature"
 	"github.com/adanalife/tripbot/pkg/gateway"
+	"github.com/adanalife/tripbot/pkg/ignorelist"
 	"github.com/adanalife/tripbot/pkg/instrumentation"
 	"github.com/adanalife/tripbot/pkg/locationfeed"
 	"github.com/adanalife/tripbot/pkg/natsclient"
@@ -167,7 +170,7 @@ type Tripbot struct {
 	// slash commands. Nil when Discord stays gated off.
 	discordSession *discord.Session
 
-	// flagClient is the process-wide feature flag evaluator. Initialised to an
+	// flagClient is the process-wide feature flag evaluator. Initialized to an
 	// empty in-memory client so unknown keys evaluate to false during the brief
 	// startup window before startFeatureFlags swaps in the Postgres-backed
 	// client — same fail-closed contract as pkg/feature.
@@ -289,17 +292,46 @@ func (t *Tripbot) Run() {
 	defer flush()
 	t.srv.SetVersion(t.version)
 	t.srv.SetUserFlags(t.sessions) // the console's presence report flips is_bot / exclude_from_leaderboard through it
+	t.srv.SetPlayhead(t.player)    // the console's map walks its pin along the clip on screen
 	httpDone := t.startHttpServer(ctx)
 	t.findInitialVideo()
 	// after findInitialVideo: its DB round-trip proves the DB is reachable
 	t.recordDeploy(ctx)
+	t.recordSchemaDeploy(ctx)
 	instrumentation.ChannelLive.OnTransition = t.streamTransitionHook() // before any liveness poll starts below
 	go t.reportOrphanedSessions(ctx, time.Now())
-	t.app.Video = chatbot.NewVideoAdapter(t.player)                         // commands read the same Player the cron refreshes
+	t.app.Video = chatbot.NewVideoAdapter(t.player, t.cfg.Corpora)          // commands read the same Player the cron refreshes
 	t.app.Sessions = chatbot.NewSessionsAdapter(t.cfg.Platform, t.sessions) // command-time queries
+	// Set after findInitialVideo so a restart doesn't re-award achievements for
+	// the clip already on screen.
+	t.player.OnChange = func(ctx context.Context, v video.Video) {
+		// The minimap, the state flag and the rotators' $variables move with the
+		// clip, not at the feed's next tick. Off this goroutine: a geocode or
+		// weather lookup inside Emit must not hold up the jump that got here.
+		go t.locationFeed.Emit(context.WithoutCancel(ctx), v)
+		// Award viewer achievements on each clip transition. Twitch-only:
+		// it's the instance with presence tracking, and achievements key off
+		// who's in chat. Collected silently: nothing is said in chat until the
+		// viewer-facing design exists, and only the console's owner sees them,
+		// on a chatter's card.
+		if !t.platformIsTwitch() {
+			return
+		}
+		for _, msg := range achievements.HandleVideoChange(ctx, t.cfg, v, t.sessions.LoggedInHumans()) {
+			slog.InfoContext(ctx, "achievement awarded", "award", msg)
+		}
+	}
 	t.sessions.InitLeaderboard(context.Background())
 	t.startFeatureFlags(ctx)
 	t.startRotatorEditing()
+	t.startIgnoreList(ctx)
+	// Install the outbound chat client before anything that can post through
+	// it: EventSub's follow/sub announcements, the cron's rotators, and the
+	// chat.send subscriber all start below.
+	chat := t.gatewayPlatform()
+	if chat.apiURL != "" {
+		chat.connect()
+	}
 	if t.platformIsTwitch() {
 		if t.gateway == nil {
 			// There is no in-process Helix fallback, so audience polls, the
@@ -321,14 +353,15 @@ func (t *Tripbot) Run() {
 		// console. The twitch.EmitAuthStatus cron job keeps it fresh.
 		t.emitAuthStatus(ctx)
 	}
-	t.startOBSRefreshSubscriber(ctx) // after startNATS: per-platform (each instance owns its OBS)
-	t.startFindRunSubscriber(ctx)    // after startNATS: per-platform (each instance drives its playout)
+	t.startOBSRefreshSubscriber(ctx)  // after startNATS: per-platform (each instance owns its OBS)
+	t.startFindRunSubscriber(ctx)     // after startNATS: per-platform (each instance drives its playout)
+	t.startChatDeletedSubscriber(ctx) // after startNATS: per-platform (each instance's rows carry its platform)
 	// Poll this instance's OBS WebSocket for streaming state + render/output
 	// stats, stamping the series with the platform. These obs_* gauges feed
 	// the stream-health dashboards and alerts.
 	go obs.PollStreamingActive(ctx, t.cfg.Environment, t.cfg.Platform, 30*time.Second)
 	t.startBackgroundAudio(ctx)         // every platform: owns its own OBS's bed
-	t.startBackgroundAudioWatchdog(ctx) // recovers SomaFM outages; advances album tracks
+	t.startBackgroundAudioWatchdog(ctx) // recovers radio outages; advances album tracks
 	go t.publishConsoleState(ctx)       // after startNATS + startBackgroundAudio: bed + flags for the console
 	t.startStreamWatchdog(ctx)          // twitch, tiktok, youtube: recovers a stream the platform stopped showing
 	if t.platformIsTwitch() {
@@ -339,7 +372,7 @@ func (t *Tripbot) Run() {
 		t.startChatSendSubscriber(ctx) // after startNATS: needs the conn and t.app.Chat
 		t.startDiscord(ctx)            // Discord stays Twitch-side for v1
 	}
-	t.connectViaGateway(ctx, t.gatewayPlatform()) // blocks until shutdown
+	t.connectViaGateway(ctx, chat) // blocks until shutdown
 	t.shutdown(httpDone)
 }
 
@@ -439,7 +472,8 @@ func (t *Tripbot) gatewayPlatform() gatewayPlatform {
 	}
 }
 
-// connectViaGateway brings up p's chat and blocks until shutdown.
+// connectViaGateway starts p's inbound chat and blocks until shutdown. Boot
+// installs p's outbound client earlier, before anything that posts.
 //
 // The gateway URL is required — without it there's no way to reach the platform
 // — but a missing one is not fatal: the instance comes up Ready with everything
@@ -452,8 +486,6 @@ func (t *Tripbot) connectViaGateway(ctx context.Context, p gatewayPlatform) {
 		<-ctx.Done()
 		return
 	}
-
-	p.connect()
 
 	if p.skipInbound {
 		// Outbound posting (rotators) and the background jobs stay up, but no
@@ -519,9 +551,31 @@ func (t *Tripbot) startRotatorEditing() {
 		onscreensClient.New(natsclient.DefaultPublisher(), t.cfg.Environment, t.cfg.Platform))
 }
 
+// startIgnoreList loads this platform's chat ignore list and hands the one
+// in-memory copy to both readers: the chatbot, which checks every inbound
+// message against it, and the console's /api/chat/ignores. A failed load is
+// logged and the list starts empty, so the console can still add to it, and
+// the load is retried each minute until the stored ignores are back in force.
+func (t *Tripbot) startIgnoreList(ctx context.Context) {
+	list := ignorelist.New(database.GormDB(), t.cfg.Platform)
+	if err := list.Load(ctx); err != nil {
+		slog.ErrorContext(ctx, "couldn't load the chat ignore list, retrying each minute", "err", err)
+		go func() {
+			list.KeepLoading(ctx, time.Minute)
+			if ctx.Err() == nil {
+				slog.InfoContext(ctx, "chat ignore list loaded on a retry")
+			}
+		}()
+	}
+	t.app.Ignores = list
+	t.srv.SetIgnores(list)
+}
+
 // ensureRotatorCopyPublished declares the rotator-copy last-value stream and
 // republishes every stored platform's copy onto it. Runs from the NATS
-// on-connect callback so it executes against a live server.
+// on-connect callback — at boot and after every reconnect — so it executes
+// against a live server. Repeating it is safe: the copy comes from the
+// Postgres record of truth, which a console save writes before it publishes.
 //
 // The republish is the repair path for that cache: it rides a local-path PVC
 // that `talosctl upgrade` wipes even with --preserve, so refilling it from the
@@ -529,7 +583,9 @@ func (t *Tripbot) startRotatorEditing() {
 // Best-effort per platform — a failure logs, and the next restart or console
 // save covers it.
 func (t *Tripbot) ensureRotatorCopyPublished(ctx context.Context) {
-	if err := onscreensClient.EnsureRotatorConfigStream(ctx, natsclient.JetStream(), t.cfg.Environment); err != nil {
+	if err := natsclient.RetryDeclare(ctx, func(ctx context.Context) error {
+		return onscreensClient.EnsureRotatorConfigStream(ctx, natsclient.JetStream(), t.cfg.Environment)
+	}); err != nil {
 		slog.WarnContext(ctx, "rotator config stream setup failed; edits won't survive an onscreens restart",
 			"err", err)
 	}
@@ -565,13 +621,17 @@ func (t *Tripbot) ensureRotatorCopyPublished(ctx context.Context) {
 // EnsureStreams declares the JetStream streams the standalone tripbot-console
 // consumes (chat + video history), so they exist before the publishers emit.
 // It runs in the on-connect callback so it executes against a live server
-// even when the first dial loses the boot race and the client connects late.
-// It no-ops when JetStream is unavailable (a server without JetStream) —
-// publishes then fall back to live-only core subjects, so a stream-declare
-// failure must not be fatal.
+// even when the first dial loses the boot race and the client connects late,
+// and again after every reconnect so a NATS restart that wiped its storage
+// gets its streams back. A declare that fails while JetStream is still
+// recovering is retried with a bounded backoff. It no-ops when JetStream is
+// unavailable (a server without JetStream) — publishes then fall back to
+// live-only core subjects, so a stream-declare failure must not be fatal.
 func (t *Tripbot) startNATS(ctx context.Context) {
 	natsclient.Connect(t.cfg.NatsURL, "tripbot", func(*nats.Conn) {
-		if err := eventbus.EnsureStreams(ctx, natsclient.JetStream(), t.cfg.Environment); err != nil {
+		if err := natsclient.RetryDeclare(ctx, func(ctx context.Context) error {
+			return eventbus.EnsureStreams(ctx, natsclient.JetStream(), t.cfg.Environment)
+		}); err != nil {
 			slog.WarnContext(ctx, "jetstream stream setup failed; console will run without durable history",
 				"err", err)
 		}
@@ -747,7 +807,7 @@ func (t *Tripbot) startTikTokWatchdog(ctx context.Context) {
 // reports outputActive.
 //
 // Two distinct faults land here — the broadcast sits waiting on an encoder it
-// didn't recognise, or no broadcast exists at all — and recoverYouTubeEgress
+// didn't recognize, or no broadcast exists at all — and recoverYouTubeEgress
 // covers both without having to tell them apart.
 //
 // Ticks at BroadcastDiscovery's 2m cadence rather than the Twitch leg's 60s.
@@ -865,18 +925,26 @@ func remintTikTokEgress(ctx context.Context, gw *gateway.Client, gap time.Durati
 }
 
 // startBackgroundAudio constructs this instance's bed store and hands it to the
-// console API. The seed bed stands in until the audio watchdog reads the real
-// bed off OBS — on its first tick, and again after every OBS restart.
+// console API. The radio is every platform's default bed and the seed that
+// stands in until the audio watchdog reads the real bed off OBS — on its first
+// tick, and again after every OBS restart.
 func (t *Tripbot) startBackgroundAudio(ctx context.Context) {
-	seed := beds.CarHum
-	if t.platformIsTwitch() {
-		seed = beds.SomaFM
-	}
-	// The album library is read from the mounted index rather than the share,
-	// so the bot lists the music without the music PVC being a scheduling
+	// The fallback album library is read from the mounted index rather than the
+	// share, so the bot lists the music without the music PVC being a scheduling
 	// dependency of it. OBS holds that claim and plays the paths.
-	t.beds = beds.NewStore(beds.RealOBS{}, seed, "", t.cfg.Platform).
+	// The station list is mounted from SSM; the store's default station is its
+	// first selectable entry, so it loads before the store is built.
+	beds.LoadStations(beds.RadioStationsFile)
+	prefs := bedprefs.New(database.GormDB())
+	saved, err := prefs.Station(ctx, t.cfg.Platform)
+	if err != nil {
+		slog.WarnContext(ctx, "background audio: could not load the saved station", "err", err)
+	}
+	t.beds = beds.NewStore(beds.RealOBS{}, beds.Radio, "", t.cfg.Platform).
 		WithIndex(beds.MusicIndexFile).
+		WithStation(saved, func(ctx context.Context, station string) error {
+			return prefs.SaveStation(ctx, t.cfg.Platform, station)
+		}).
 		OnTransition(t.trackChangeHook())
 	t.srv.SetBeds(t.beds) // the console's /api/audio reads + switches through it
 	t.app.Beds = t.beds   // and !audio, so chat and console report the same bed
@@ -884,18 +952,19 @@ func (t *Tripbot) startBackgroundAudio(ctx context.Context) {
 
 // startBackgroundAudioWatchdog launches the volume-meter connection + the
 // background-audio watchdog. It does two jobs, both tied to the single
-// "Background Audio" source: it keeps audible music on the stream when SomaFM
-// drops (swapping onto the local Car Hum bed and back once SomaFM recovers —
-// first needed in prod on 2026-06-23, when a full SomaFM edge outage left the
-// stream silent with no self-heal), and it advances the album to its next track
-// when OBS reports the current one ended. The meter's subscription carries that
+// "Background Audio" source: it keeps audible music on the stream when the radio
+// drops (swapping onto the album fallback, or the car hum without one, and back
+// once the radio answers — which is also how a freshly booted OBS, which starts
+// on the album, reaches the radio), and it advances the fallback album to its
+// next track when OBS reports the current one ended. The meter's subscription carries that
 // report, so a track boundary is a WebSocket event rather than the watchdog's
 // next tick — the difference between a hard cut and seconds of dead air. The
 // tick still advances as a backstop for an ending missed while the subscription
 // was reconnecting.
 //
-// Runs on every platform: any platform can select any bed, so neither job
-// is Twitch-specific. On the car-hum bed it only records the audio gauges.
+// Runs on every platform: every platform boots on the fallback and selects the
+// radio, so neither job is Twitch-specific. On the car-hum bed it only records
+// the audio gauges.
 func (t *Tripbot) startBackgroundAudioWatchdog(ctx context.Context) {
 	meter := audiowatchdog.NewVolumeMeter(
 		audiowatchdog.BackgroundAudioInputName, 30*time.Second, t.beds.Advance)
@@ -986,6 +1055,11 @@ func (t *Tripbot) eventSubAttempt(ctx context.Context, token string) error {
 		OnGift:        t.app.AnnounceGiftSub,
 		OnResub:       t.app.AnnounceResub,
 		OnRaid:        t.app.RecordRaid,
+		OnCheer:       t.app.AnnounceCheer,
+		OnWatchStreak: t.app.AnnounceWatchStreak,
+		// The console's auth card reads this through the auth status
+		// snapshot, so a short grant shows as needing a re-consent.
+		OnMissingScopes: mytwitch.SetBroadcasterMissingScopes,
 	})
 }
 
@@ -1206,8 +1280,7 @@ func (t *Tripbot) getCurrentUsers() {
 // logLastPlayed records the clip that was on screen when the bot stopped. An
 // empty Slug means the player never resolved a clip, so there is no filename
 // to report — a run that died during boot says so rather than naming a file.
-func (t *Tripbot) logLastPlayed() {
-	cur := t.player.Current()
+func logLastPlayed(cur video.Video) {
 	if cur.Slug == "" {
 		slog.Info("no video played this run")
 		return
@@ -1221,7 +1294,7 @@ func (t *Tripbot) logLastPlayed() {
 // Sentry and telemetry flush afterwards, in bootstrap's deferred flush.
 func (t *Tripbot) shutdown(httpDone <-chan struct{}) {
 	slog.Warn("shutting down")
-	t.logLastPlayed()
+	logLastPlayed(t.player.Current())
 	// Shutdown cancels in-flight job contexts, so any ctx-aware work in those
 	// jobs unwinds rather than running to completion. Cron jobs here are short
 	// idempotent ticks that retry on the next interval, so losing an in-flight
@@ -1249,19 +1322,28 @@ func (t *Tripbot) shutdown(httpDone <-chan struct{}) {
 // Lives in this package (not pkg/background) to avoid circular deps with
 // the job-target packages.
 func (t *Tripbot) scheduleBackgroundJobs() {
-	// platform-neutral jobs: every instance plays video and posts the
-	// periodic help message.
-	t.addJob(60*time.Second, "video.GetCurrentlyPlaying", t.player.GetCurrentlyPlaying)
-	// Faster than the clip poll above because it is about a moment, not a clip:
-	// the tick is the precision a mid-clip state crossing is recorded to.
+	// platform-neutral jobs: every instance plays video and posts the periodic
+	// help message, YouTube only once a day.
+	// A chat command reads the clip itself right after it jumps, so this tick is
+	// how late a jump from the console, or a natural advance, reaches the overlays.
+	t.addJob(10*time.Second, "video.GetCurrentlyPlaying", t.player.GetCurrentlyPlaying)
+	// The tick is the precision a mid-clip state crossing is recorded to.
 	t.addJob(10*time.Second, "video.TrackState", t.player.TrackState)
-	t.addJob(2*time.Hour+57*time.Minute+30*time.Second, "chatbot.Chatter", t.app.Chatter)
-	// Refresh the rotators' clip-data feed every minute. Re-publishing (not just
-	// on video change) also recovers a restarted onscreens-server within a tick;
+	chatterEvery := 2*time.Hour + 57*time.Minute + 30*time.Second
+	if t.cfg.Platform == "youtube" {
+		chatterEvery = 24 * time.Hour
+	}
+	t.addJob(chatterEvery, "chatbot.Chatter", t.app.Chatter)
+	// Refresh the rotators' clip-data feed every minute. Re-publishing (OnChange
+	// covers the clip changing) recovers a restarted onscreens-server within a tick;
 	// the geocode and weather lookups are throttled inside Emit.
 	t.addJob(60*time.Second, "video.LocationFeed", func(ctx context.Context) {
 		t.locationFeed.Emit(ctx, t.player.Current())
 	})
+	// Every instance has its own onscreens-server, which can't record its own
+	// deploys (no database). Start immediately so a rollout of both lands the
+	// onscreens row beside tripbot's own.
+	t.addJob(onscreensDeployInterval, "events.OnscreensDeploy", t.recordOnscreensDeploy, gocron.WithStartAt(gocron.WithStartImmediately()))
 
 	// YouTube instances (bot-less or full): discover the current broadcast's
 	// videoId on a slow ticker and publish it for the console, which links to and
@@ -1291,6 +1373,15 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		}, gocron.WithStartAt(gocron.WithStartImmediately()))
 	}
 
+	// YouTube's half of the follower diff, against its own gateway: the
+	// unfollow rows are stamped with this instance's platform.
+	if !t.platformIsTwitch() && t.cfg.YouTubeAPIURL != "" {
+		ytGateway := gateway.New(t.cfg.YouTubeAPIURL)
+		t.addJob(followerDiffInterval, "youtube.FollowerDiff", func(ctx context.Context) {
+			t.diffFollowers(ctx, ytGateway)
+		}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	}
+
 	// The facebook analog of the youtube ticker above: snapshot the Page's
 	// current broadcast (video id + public/unpublished privacy) so the
 	// console can badge and link an unpublished rehearsal, which the Page
@@ -1317,10 +1408,18 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 		// tracking reads Twitch chatters (YouTube presence is not tracked),
 		// the leaderboards back excluded commands, the subscriber /
 		// follower polls hit Helix, and the token reload reads Twitch
-		// oauth_tokens rows this instance never holds.
+		// oauth_tokens rows this instance never holds. The audience is the
+		// one reading every platform can have, so it is sampled here on the
+		// session tick's cadence; a platform whose gateway reports no viewer
+		// count writes nothing.
+		t.addJob(61*time.Second, "users.SampleAudience", t.sessions.SampleAudience)
 		return
 	}
-	t.addJob(61*time.Second, "users.UpdateSession", t.sessions.UpdateSession)
+	// A tick that outlasts its interval is skipped, not run beside the next:
+	// two reconciles at once both see the same arrivals as logged out and log
+	// each one in twice.
+	t.addJob(61*time.Second, "users.UpdateSession", t.sessions.UpdateSession,
+		gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	// Session miles are otherwise only written at logout, so anything that
 	// kills the process mid-session loses them all. Banking on a timer bounds
 	// that loss to one interval.
@@ -1329,12 +1428,23 @@ func (t *Tripbot) scheduleBackgroundJobs() {
 	// Derived-state reconciler over the events table (all platforms' events,
 	// but only one instance should run it — the twitch gate above covers that).
 	// Singleton mode + the reconciler's own row lock make overlap harmless.
-	t.addJob(5*time.Minute, "rollups.Reconcile", func(ctx context.Context) { rollups.Reconcile(ctx, t.cfg) },
-		gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	// The tick that freezes a finished month announces its final boards.
+	t.addJob(5*time.Minute, "rollups.Reconcile", func(ctx context.Context) {
+		if rollups.Reconcile(ctx, t.cfg) {
+			t.app.AnnounceLastMonth(ctx)
+		}
+	}, gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	t.addJob(5*time.Minute, "chatbot.ShowRotatingLeaderboard", t.app.ShowRotatingLeaderboard)
+	// Start immediately so a restart has $miles_leader back before the first tick.
+	t.addJob(5*time.Minute, "chatbot.PublishMilesLeader", t.app.PublishMilesLeader, gocron.WithStartAt(gocron.WithStartImmediately()))
 	t.addJob(5*time.Minute, "users.PrintCurrentSession", t.sessions.PrintCurrentSession)
 	t.addJob(5*time.Minute, "twitch.GetSubscribers", t.refreshSubscribers)
 	t.addJob(5*time.Minute, "twitch.GetFollowerCount", t.refreshFollowerCount)
+	t.addJob(followerDiffInterval, "twitch.FollowerDiff", func(ctx context.Context) {
+		if t.gateway != nil {
+			t.diffFollowers(ctx, t.gateway)
+		}
+	}, gocron.WithStartAt(gocron.WithStartImmediately()), gocron.WithSingletonMode(gocron.LimitModeReschedule))
 	// Run publishes the first snapshot once NATS is connected; this keeps it
 	// fresh. Registered here rather than as its own goroutine so a panic in the
 	// token read is recovered and each publish gets a span and duration metric.

@@ -1,7 +1,10 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +94,23 @@ func TestDisabled(t *testing.T) {
 				t.Fatalf("disabled() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMinLevelDropsDebugThroughMultiHandler(t *testing.T) {
+	var buf bytes.Buffer
+	all := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	logger := slog.New(multiHandler{handlers: []slog.Handler{minLevel{all, slog.LevelInfo}}}).
+		With("k", "v").WithGroup("g")
+
+	logger.Debug("dropped")
+	logger.Info("kept")
+
+	out := buf.String()
+	if strings.Contains(out, "dropped") {
+		t.Errorf("debug record passed the Info floor: %q", out)
+	}
+	if !strings.Contains(out, "kept") || !strings.Contains(out, "k=v") {
+		t.Errorf("info record or its attrs missing: %q", out)
 	}
 }

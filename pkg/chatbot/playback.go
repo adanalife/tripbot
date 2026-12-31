@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	terrors "github.com/adanalife/tripbot/pkg/errors"
@@ -31,10 +32,37 @@ const timewarpCreditFlagKey = "chatbot.timewarp_credit"
 // gap the playhead jump causes, so losing it by accident is visible on stream.
 const timewarpNoBackgroundFlagKey = "chatbot.timewarp_no_background"
 
-// lastTimewarpTime is used to rate-limit users so they can't
-// over-do the time-skip features (including !skip and !back)
-// plus it's also used to reset peoples lastLocation time
-var lastTimewarpTime time.Time
+// lastTimewarp is when the playhead last jumped. It rate-limits the time-skip
+// commands (!timewarp, !skip, !back, !find), and a jump also lifts every
+// viewer's guess cooldown and restarts the warmer/colder baseline.
+// Atomic because the NATS find subscriber writes it off the chat goroutine.
+var lastTimewarp atomic.Pointer[time.Time]
+
+// lastTimewarpTime is when the playhead last jumped; zero before the first jump.
+func lastTimewarpTime() time.Time {
+	if t := lastTimewarp.Load(); t != nil {
+		return *t
+	}
+	return time.Time{}
+}
+
+func setLastTimewarpTime(t time.Time) { lastTimewarp.Store(&t) }
+
+// warpCooldown is the shortest gap between two playhead jumps from chat:
+// about as long as the warp overlay stays up. Playout lands a jump in
+// milliseconds, so the overlay, not playback, is what a faster jump would
+// trample.
+const warpCooldown = 5 * time.Second
+
+// warpCoolingDown reports whether the playhead jumped less than warpCooldown
+// ago, telling the viewer to wait when it did. The broadcaster is exempt.
+func (a *App) warpCoolingDown(ctx context.Context, user *users.User) bool {
+	if user.Broadcaster || time.Since(lastTimewarpTime()) >= warpCooldown {
+		return false
+	}
+	a.Reply(ctx, "Still warping! Try again in a few seconds.")
+	return true
+}
 
 // runningOnDarwin gates every command that hands the playhead to playout.
 // Playout runs beside the stream on Linux; on a Mac dev box there is nothing
@@ -60,6 +88,9 @@ func (a *App) showTimewarpOverlay(ctx context.Context, username string) {
 	// warp always runs, only the credit line is gated. An empty credit means
 	// the overlay shows no @-line.
 	credit := username
+	if credit != "" && a.emergency(ctx, noNamesFlagKey) {
+		credit = ""
+	}
 	if credit != "" && !a.Flags.Bool(ctx, timewarpCreditFlagKey, feature.EvalContext{
 		Username: username,
 		Channel:  a.Cfg.ChannelName,
@@ -104,7 +135,7 @@ func (a *App) timewarp(ctx context.Context, username, source string) {
 	// update the currently-playing video
 	to := a.Video.GetCurrentlyPlaying(ctx)
 	// update our record of last time it ran
-	lastTimewarpTime = time.Now()
+	setLastTimewarpTime(time.Now())
 
 	a.recordTimewarp(ctx, events.Warp{
 		Username:  username,
@@ -137,15 +168,12 @@ func (a *App) timewarpCmd(ctx context.Context, user *users.User, _ []string) {
 	}
 
 	// rate-limit the number of times this can run
-	if !a.Cfg.UserIsAdmin(user.Username) {
-		if time.Since(lastTimewarpTime) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	// only say this if the caller is not me
-	if !a.Cfg.UserIsAdmin(user.Username) {
+	if !user.Broadcaster {
 		a.Reply(ctx, "Here we go...!")
 	}
 
@@ -164,11 +192,8 @@ func (a *App) jumpCmd(ctx context.Context, user *users.User, params []string) {
 	}
 
 	// rate-limit the number of times this can run
-	if !a.Cfg.UserIsAdmin(user.Username) {
-		if time.Since(lastTimewarpTime) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	// exit if the user gave no args
@@ -186,6 +211,13 @@ func (a *App) jumpCmd(ctx context.Context, user *users.User, params []string) {
 		return
 	}
 	titlecaseState := helpers.TitlecaseState(state)
+	// a word that names no state or territory gets told so, rather than the
+	// no-footage reply that reads as a state we haven't driven yet
+	if helpers.StateAbbrevToState(state) == "" && helpers.StateToStateAbbrev(state) == "" {
+		// named generically: the words are the viewer's, not a state
+		a.Reply(ctx, "That isn't a state! Usage: !jump [state]")
+		return
+	}
 	randomVid, err := a.Video.FindRandomByState(ctx, state)
 	// check to see if we even have footage for this state
 	if errors.Is(err, terrors.ErrNoFootageForState) {
@@ -217,8 +249,10 @@ func (a *App) jumpCmd(ctx context.Context, user *users.User, params []string) {
 	}
 	// update the currently-playing video
 	a.Video.GetCurrentlyPlaying(ctx)
+	// the viewer named the state themselves, so everyone in chat knows it
+	a.noteReveal(user, "jump", randomVid.State)
 	// update our record of last time it ran
-	lastTimewarpTime = time.Now()
+	setLastTimewarpTime(time.Now())
 }
 
 // daytimeCmd skips the stream ahead to the next morning's daylight footage —
@@ -236,11 +270,8 @@ func (a *App) daytimeCmd(ctx context.Context, user *users.User, _ []string) {
 	}
 
 	// rate-limit the number of times this can run
-	if !a.Cfg.UserIsAdmin(user.Username) {
-		if time.Since(lastTimewarpTime) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	target, err := a.Video.FindNextDaytime(ctx, a.Video.Current())
@@ -264,7 +295,7 @@ func (a *App) daytimeCmd(ctx context.Context, user *users.User, _ []string) {
 	// update the currently-playing video
 	a.Video.GetCurrentlyPlaying(ctx)
 	// update our record of last time it ran
-	lastTimewarpTime = time.Now()
+	setLastTimewarpTime(time.Now())
 }
 
 // parseSeekSpan turns a !skip/!back argument into a footage duration.
@@ -311,11 +342,8 @@ func (a *App) seekCmd(ctx context.Context, user *users.User, params []string, na
 	}
 
 	// rate-limit the number of times this can run
-	if !a.Cfg.UserIsAdmin(user.Username) {
-		if time.Since(lastTimewarpTime) < 20*time.Second {
-			a.Reply(ctx, "Not yet; enjoy the moment!")
-			return
-		}
+	if a.warpCoolingDown(ctx, user) {
+		return
 	}
 
 	if len(params) == 0 {
@@ -351,5 +379,5 @@ func (a *App) seekCmd(ctx context.Context, user *users.User, params []string, na
 	// update the currently-playing video
 	a.Video.GetCurrentlyPlaying(ctx)
 	// update our record of last time it ran
-	lastTimewarpTime = time.Now()
+	setLastTimewarpTime(time.Now())
 }

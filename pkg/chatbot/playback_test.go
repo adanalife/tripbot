@@ -2,6 +2,7 @@ package chatbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -36,10 +37,47 @@ func enablePlayback(t *testing.T) {
 // (noopChat by default).
 func runAsAdmin(t *testing.T, fn func()) {
 	t.Helper()
-	prevWarp := lastTimewarpTime
-	lastTimewarpTime = time.Time{}
-	t.Cleanup(func() { lastTimewarpTime = prevWarp })
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Time{})
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
 	fn()
+}
+
+// Inside warpCooldown a viewer's jump is refused with the wait line; past it,
+// and for the broadcaster at any time, it goes ahead.
+func TestWarpCoolingDown(t *testing.T) {
+	prev := lastTimewarpTime()
+	t.Cleanup(func() { setLastTimewarpTime(prev) })
+	app := newTestApp(video.Video{})
+	out, says := captureSay(t, app)
+	ctx := context.Background()
+	broadcaster := newTestUser("dana")
+	broadcaster.Broadcaster = true
+
+	setLastTimewarpTime(time.Now().Add(-warpCooldown / 2))
+	if !app.warpCoolingDown(ctx, newTestUser("viewer1")) || !strings.Contains(out(), "Still warping") {
+		t.Errorf("viewer inside the cooldown: want a refusal with the wait line, got %q", out())
+	}
+	if app.warpCoolingDown(ctx, broadcaster) {
+		t.Error("broadcaster was held to the cooldown")
+	}
+	setLastTimewarpTime(time.Now().Add(-warpCooldown))
+	if app.warpCoolingDown(ctx, newTestUser("viewer1")) {
+		t.Error("viewer still refused once the cooldown has passed")
+	}
+	if says() != 1 {
+		t.Errorf("Say() calls = %d, want only the one refusal", says())
+	}
+}
+
+// settleWarpClock pins the last timewarp an hour back, past
+// warpCooldown, restoring it afterwards — the clock is package state
+// another test may have just stamped.
+func settleWarpClock(t *testing.T) {
+	t.Helper()
+	prevWarp := lastTimewarpTime()
+	setLastTimewarpTime(time.Now().Add(-time.Hour))
+	t.Cleanup(func() { setLastTimewarpTime(prevWarp) })
 }
 
 // --- timewarpCmd ---
@@ -57,7 +95,7 @@ func TestTimewarpCmd_AdminDrivesPlaybackChain(t *testing.T) {
 	app.Flags = &recordingFlags{Set: map[string]bool{timewarpCreditFlagKey: true}}
 
 	runAsAdmin(t, func() {
-		app.timewarpCmd(context.Background(), newTestUser(adminUser), nil)
+		app.timewarpCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	// Overlay: ShowTimewarp is the only call, crediting the caller.
@@ -92,7 +130,7 @@ func TestTimewarpCmd_CreditFlagOff_NoUsername(t *testing.T) {
 	app.Video = &recordingVideo{}
 
 	runAsAdmin(t, func() {
-		app.timewarpCmd(context.Background(), newTestUser(adminUser), nil)
+		app.timewarpCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	if len(recOverlay.Calls) != 1 || recOverlay.Calls[0] != `ShowTimewarp("")` {
@@ -117,7 +155,7 @@ func TestTimewarpCmd_NoBackgroundFlag(t *testing.T) {
 			app.Flags = &recordingFlags{Set: map[string]bool{timewarpNoBackgroundFlagKey: tc.on}}
 
 			runAsAdmin(t, func() {
-				app.timewarpCmd(context.Background(), newTestUser(adminUser), nil)
+				app.timewarpCmd(context.Background(), newAdminUser(), nil)
 			})
 
 			if recOverlay.NoBackground != tc.on {
@@ -139,7 +177,7 @@ func TestSkipCmd_AdminDrivesPlaybackChain(t *testing.T) {
 
 	runAsAdmin(t, func() {
 		// No params → n = 1.
-		app.skipCmd(context.Background(), newTestUser(adminUser), nil)
+		app.skipCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	if len(recPlayout.Calls) != 1 || recPlayout.Calls[0] != "Skip(1)" {
@@ -183,9 +221,9 @@ func TestSkipAndBackCmd_SpansSeekByFootageDuration(t *testing.T) {
 
 			runAsAdmin(t, func() {
 				if tc.cmd == "skip" {
-					app.skipCmd(context.Background(), newTestUser(adminUser), tc.params)
+					app.skipCmd(context.Background(), newAdminUser(), tc.params)
 				} else {
-					app.backCmd(context.Background(), newTestUser(adminUser), tc.params)
+					app.backCmd(context.Background(), newAdminUser(), tc.params)
 				}
 			})
 
@@ -227,7 +265,7 @@ func TestSkipCmd_RejectsUnparseableSpans(t *testing.T) {
 			app.Chat = recIRC
 
 			runAsAdmin(t, func() {
-				app.skipCmd(context.Background(), newTestUser(adminUser), tc.params)
+				app.skipCmd(context.Background(), newAdminUser(), tc.params)
 			})
 
 			if len(recPlayout.Calls) != 0 {
@@ -254,7 +292,7 @@ func TestBackCmd_AdminDrivesPlaybackChain(t *testing.T) {
 	app.Video = recVideo
 
 	runAsAdmin(t, func() {
-		app.backCmd(context.Background(), newTestUser(adminUser), nil)
+		app.backCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	if len(recPlayout.Calls) != 1 || recPlayout.Calls[0] != "Back(1)" {
@@ -273,6 +311,7 @@ func TestBackCmd_AdminDrivesPlaybackChain(t *testing.T) {
 // the correct-guess chain rather than just a side effect.
 
 func TestGuessCmd_CorrectGuess_RefreshesVideoAfterTimewarp(t *testing.T) {
+	settleWarpClock(t)
 	vid := newTestVideo("Colorado", 39.5, -105.0, time.Now())
 	app := newTestApp(vid)
 	recVideo := &recordingVideo{Vid: vid}
@@ -359,7 +398,7 @@ func TestJumpCmd_AdminPlaysRandomFromState(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.jumpCmd(context.Background(), newTestUser(adminUser), []string{"california"})
+		app.jumpCmd(context.Background(), newAdminUser(), []string{"california"})
 	})
 
 	// Video: FindRandomByState("california"), Current() to compare against the
@@ -409,7 +448,7 @@ func TestJumpCmd_SameStateSaysJumpingElsewhere(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.jumpCmd(context.Background(), newTestUser(adminUser), []string{"california"})
+		app.jumpCmd(context.Background(), newAdminUser(), []string{"california"})
 	})
 
 	if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], "Jumping elsewhere in California") {
@@ -438,7 +477,7 @@ func TestJumpCmd_NoFootageForState(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.jumpCmd(context.Background(), newTestUser(adminUser), []string{"wyoming"})
+		app.jumpCmd(context.Background(), newAdminUser(), []string{"wyoming"})
 	})
 
 	// FindRandomByState was called; no GetCurrentlyPlaying refresh after.
@@ -491,7 +530,7 @@ func TestJumpCmd_StateNameParsing(t *testing.T) {
 			app.Chat = recIRC
 
 			runAsAdmin(t, func() {
-				app.jumpCmd(context.Background(), newTestUser(adminUser), tt.params)
+				app.jumpCmd(context.Background(), newAdminUser(), tt.params)
 			})
 
 			wantCall := fmt.Sprintf("FindRandomByState(%q)", tt.wantState)
@@ -505,32 +544,42 @@ func TestJumpCmd_StateNameParsing(t *testing.T) {
 	}
 }
 
-// An unrecognized multi-word name still reaches the friendly no-footage reply
-// rather than erroring out.
-func TestJumpCmd_UnknownMultiWordStateSaysNoFootage(t *testing.T) {
-	enablePlayback(t)
-	app := newTestApp(video.Video{})
-	recPlayout := &recordingPlayout{}
-	recVideo := &recordingVideo{
-		RandomErr: terrors.ErrNoFootageForState,
+// A word that names no state or territory is told so without a footage
+// lookup, rather than getting the no-footage reply meant for a real state.
+func TestJumpCmd_NonStateSaysNotAState(t *testing.T) {
+	cases := []struct {
+		params  []string
+		wantSay string
+	}{
+		{[]string{"request"}, "That isn't a state!"},
+		{[]string{"beach"}, "That isn't a state!"},
+		{[]string{"north", "atlantis"}, "That isn't a state!"},
 	}
-	recIRC := &recordingChat{}
-	app.Playout = recPlayout
-	app.Video = recVideo
-	app.Chat = recIRC
+	for _, c := range cases {
+		t.Run(strings.Join(c.params, " "), func(t *testing.T) {
+			enablePlayback(t)
+			app := newTestApp(video.Video{})
+			recPlayout := &recordingPlayout{}
+			recVideo := &recordingVideo{}
+			recIRC := &recordingChat{}
+			app.Playout = recPlayout
+			app.Video = recVideo
+			app.Chat = recIRC
 
-	runAsAdmin(t, func() {
-		app.jumpCmd(context.Background(), newTestUser(adminUser), []string{"north", "atlantis"})
-	})
+			runAsAdmin(t, func() {
+				app.jumpCmd(context.Background(), newAdminUser(), c.params)
+			})
 
-	if len(recVideo.Calls) != 1 || recVideo.Calls[0] != `FindRandomByState("north atlantis")` {
-		t.Errorf("expected single FindRandomByState(\"north atlantis\"), got %v", recVideo.Calls)
-	}
-	if len(recPlayout.Calls) != 0 {
-		t.Errorf("expected no Playout calls on no-footage path, got %v", recPlayout.Calls)
-	}
-	if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], "No footage for North Atlantis") {
-		t.Errorf("expected single 'No footage for North Atlantis' message, got %v", recIRC.Says)
+			if len(recVideo.Calls) != 0 {
+				t.Errorf("expected no video lookup for a non-state, got %v", recVideo.Calls)
+			}
+			if len(recPlayout.Calls) != 0 {
+				t.Errorf("expected no Playout calls for a non-state, got %v", recPlayout.Calls)
+			}
+			if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], c.wantSay) {
+				t.Errorf("expected a %q message, got %v", c.wantSay, recIRC.Says)
+			}
+		})
 	}
 }
 
@@ -545,7 +594,7 @@ func TestJumpCmd_NoStateNameInParams(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.jumpCmd(context.Background(), newTestUser(adminUser), []string{"123!?"})
+		app.jumpCmd(context.Background(), newAdminUser(), []string{"123!?"})
 	})
 
 	if len(recVideo.Calls) != 0 {
@@ -572,7 +621,7 @@ func TestDaytimeCmd_AdminJumpsToNextMorning(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.daytimeCmd(context.Background(), newTestUser(adminUser), nil)
+		app.daytimeCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	// Video: reads the current clip, finds the next daytime one, then refreshes.
@@ -610,7 +659,7 @@ func TestDaytimeCmd_NoDaytimeAhead(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.daytimeCmd(context.Background(), newTestUser(adminUser), nil)
+		app.daytimeCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	// No Playout handoff on the not-found path, and no GetCurrentlyPlaying refresh.
@@ -637,7 +686,7 @@ func TestJumpCmd_RejectsBadInput(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.jumpCmd(context.Background(), newTestUser(adminUser), nil)
+		app.jumpCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	// No state lookup, no playback.
@@ -691,7 +740,7 @@ func TestJumpCmd_NoFootageForState_Wrapped(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.jumpCmd(context.Background(), newTestUser(adminUser), []string{"wyoming"})
+		app.jumpCmd(context.Background(), newAdminUser(), []string{"wyoming"})
 	})
 
 	if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], "No footage for Wyoming") {
@@ -716,7 +765,7 @@ func TestDaytimeCmd_NoDaytimeAhead_Wrapped(t *testing.T) {
 	app.Chat = recIRC
 
 	runAsAdmin(t, func() {
-		app.daytimeCmd(context.Background(), newTestUser(adminUser), nil)
+		app.daytimeCmd(context.Background(), newAdminUser(), nil)
 	})
 
 	if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], "enjoy the night") {
@@ -762,7 +811,7 @@ func TestPlaybackCmds_WithoutPlayoutApologizeAndDoNothing(t *testing.T) {
 			app.Playout = recPlayout
 			app.Video = recVideo
 
-			runAsAdmin(t, func() { tc.run(app, context.Background(), newTestUser(adminUser)) })
+			runAsAdmin(t, func() { tc.run(app, context.Background(), newAdminUser()) })
 
 			if len(chat.Says) != 1 || chat.Says[0] != tc.want {
 				t.Errorf("chat = %v, want [%q]", chat.Says, tc.want)
@@ -788,7 +837,7 @@ func TestStateCmd_WithArgJumps(t *testing.T) {
 	app.Chat = &recordingChat{}
 
 	runAsAdmin(t, func() {
-		app.stateCmd(context.Background(), newTestUser(adminUser), []string{"ma"})
+		app.stateCmd(context.Background(), newAdminUser(), []string{"ma"})
 	})
 
 	if len(recVideo.Calls) == 0 || recVideo.Calls[0] != `FindRandomByState("ma")` {
@@ -807,10 +856,134 @@ func TestFindCmd_StateNameJumps(t *testing.T) {
 	app.Chat = &recordingChat{}
 
 	runAsAdmin(t, func() {
-		app.findCmd(context.Background(), newTestUser(adminUser), []string{"New", "York"})
+		app.findCmd(context.Background(), newAdminUser(), []string{"New", "York"})
 	})
 
 	if len(recVideo.Calls) == 0 || recVideo.Calls[0] != `FindRandomByState("New York")` {
 		t.Errorf("!find New York should jump via FindRandomByState, got calls %v", recVideo.Calls)
+	}
+}
+
+// failingPlayout refuses every handoff that starts a new clip.
+type failingPlayout struct{ noopPlayout }
+
+func (failingPlayout) PlayRandom(_ context.Context) error { return errors.New("playout down") }
+func (failingPlayout) PlayFileInPlaylist(_ context.Context, _ string) error {
+	return errors.New("playout down")
+}
+
+// A handoff Playout refuses is not a jump: chat is not told one happened, the
+// current clip is not re-read, and the caller keeps their turn — the cooldown
+// is stamped only by a jump that landed.
+func TestJumpAndDaytime_PlayoutRefusalIsNotAJump(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		run     func(a *App)
+		want    string
+		notWant string
+	}{
+		{"daytime", func(a *App) { a.daytimeCmd(context.Background(), newAdminUser(), nil) },
+			"couldn't skip to daytime", "next morning"},
+		{"jump", func(a *App) { a.jumpCmd(context.Background(), newAdminUser(), []string{"utah"}) },
+			"Usage: !jump [state]", "Jumping"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enablePlayback(t)
+			app := newTestApp(video.Video{})
+			recVideo := &recordingVideo{
+				DaytimeVid: video.Video{Slug: "2018_0515_120000_009"},
+				RandomVid:  video.Video{Slug: "2018_0601_120000_001", State: "Utah"},
+			}
+			recIRC := &recordingChat{}
+			app.Video = recVideo
+			app.Playout = failingPlayout{}
+			app.Chat = recIRC
+
+			runAsAdmin(t, func() {
+				tc.run(app)
+				if !lastTimewarpTime().IsZero() {
+					t.Error("a refused handoff stamped the warp cooldown")
+				}
+			})
+
+			if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], tc.want) ||
+				strings.Contains(recIRC.Says[0], tc.notWant) {
+				t.Errorf("replies = %v, want one containing %q", recIRC.Says, tc.want)
+			}
+			for _, c := range recVideo.Calls {
+				if c == "GetCurrentlyPlaying()" {
+					t.Errorf("re-read the current clip after a refused handoff: %v", recVideo.Calls)
+				}
+			}
+		})
+	}
+}
+
+// A lookup failure other than "no daytime ahead" gets the apology, not the
+// enjoy-the-night line, and never reaches Playout.
+func TestDaytimeCmd_LookupError(t *testing.T) {
+	enablePlayback(t)
+	app := newTestApp(video.Video{})
+	recPlayout := &recordingPlayout{}
+	recIRC := &recordingChat{}
+	app.Video = &recordingVideo{DaytimeErr: errors.New("connection reset")}
+	app.Playout = recPlayout
+	app.Chat = recIRC
+
+	runAsAdmin(t, func() {
+		app.daytimeCmd(context.Background(), newAdminUser(), nil)
+	})
+
+	if len(recIRC.Says) != 1 || !strings.Contains(recIRC.Says[0], "couldn't skip to daytime") {
+		t.Errorf("replies = %v, want the apology", recIRC.Says)
+	}
+	if len(recPlayout.Calls) != 0 {
+		t.Errorf("expected no Playout calls, got %v", recPlayout.Calls)
+	}
+}
+
+// A warp still happens, and is still recorded, when Playout errors on the
+// shuffle or no event recorder is wired.
+func TestTimewarp_SurvivesPlayoutErrorAndNoEvents(t *testing.T) {
+	enablePlayback(t)
+	app := newTestApp(video.Video{})
+	recEvents := &recordingEvents{}
+	app.Playout = failingPlayout{}
+	app.Events = recEvents
+
+	runAsAdmin(t, func() {
+		app.timewarp(context.Background(), "viewer1", events.WarpSourceCommand)
+		if lastTimewarpTime().IsZero() {
+			t.Error("the warp did not stamp the cooldown")
+		}
+		app.Events = nil
+		app.timewarp(context.Background(), "viewer1", events.WarpSourceCommand)
+	})
+
+	if len(recEvents.Timewarps) != 1 || recEvents.Timewarps[0].Source != events.WarpSourceCommand {
+		t.Errorf("recorded warps = %+v, want one from the command", recEvents.Timewarps)
+	}
+}
+
+func TestSecretInfoCmd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		vid  video.Video
+		want string
+	}{
+		{"located", video.Video{Slug: "2018_0514_224801_013", Lat: 40.5, Lng: -111.25},
+			"currently playing: 2018_0514_224801_013, playtime: 0s, lat: 40.500000, lng: -111.250000"},
+		{"flagged", video.Video{Slug: "2018_0514_224801_013", Flagged: true},
+			"currently playing: 2018_0514_224801_013, playtime: 0s, err: video is flagged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newTestApp(tc.vid)
+			recIRC := &recordingChat{}
+			app.Chat = recIRC
+			app.secretInfoCmd(context.Background(), newAdminUser(), nil)
+			if len(recIRC.Says) != 1 || recIRC.Says[0] != tc.want {
+				t.Errorf("replies = %q, want %q", recIRC.Says, tc.want)
+			}
+		})
 	}
 }

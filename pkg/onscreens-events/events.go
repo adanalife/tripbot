@@ -72,10 +72,19 @@ type TimewarpShow struct {
 	NoBackground bool `json:"no_background,omitempty"`
 }
 
+// ReplyShow is the payload for the reply.show subject: one command answer and
+// the chatter it answers. The server queues these and shows them one at a time,
+// so the wire carries no duration.
+type ReplyShow struct {
+	Envelope
+	Username string `json:"username"`
+	Msg      string `json:"msg"`
+}
+
 // LocationData is the payload for the location.update subject — everything
 // onscreens-server knows about the currently-playing clip, pre-formatted for
 // display: the location ("City, State", or a bare state when geocoding is
-// unavailable), the state on its own, the date ("Monday January 2, 2006"), the
+// unavailable), the state on its own, the date ("January 2, 2006"), the
 // conditions when it was filmed ("Partly cloudy, 71°F"), and that day's sunset
 // at that spot ("8:42 PM").
 //
@@ -83,13 +92,34 @@ type TimewarpShow struct {
 // field may be empty (no geocode yet, an archive lookup that failed), and a
 // rotator line referencing an empty one simply isn't eligible to render — so
 // the wire carries "unknown" as an absent value rather than a placeholder.
+//
+// Lat and Lng are the clip's coordinate, which the minimap overlay plots. The
+// feed only publishes for a clip with a fix, so they are always a real place.
 type LocationData struct {
 	Envelope
-	Location string `json:"location"`
-	State    string `json:"state"`
-	Date     string `json:"date"`
-	Weather  string `json:"weather"`
-	Sunset   string `json:"sunset"`
+	Location string  `json:"location"`
+	State    string  `json:"state"`
+	Date     string  `json:"date"`
+	Weather  string  `json:"weather"`
+	Sunset   string  `json:"sunset"`
+	Lat      float64 `json:"lat"`
+	Lng      float64 `json:"lng"`
+}
+
+// RotatorVar is the payload for the rotator.var subject: one named value a
+// rotator line can embed as $name, from whichever producer knows it. The clip's
+// own data travels on location.update; this carries everything else (who leads
+// the month's miles, say), one name per message so each producer publishes on
+// its own cadence.
+//
+// TTLSeconds is how long the value stays eligible without being republished —
+// the producer knows how quickly its answer goes stale. An empty Value clears
+// the name at once, which is how a producer withdraws what it said.
+type RotatorVar struct {
+	Envelope
+	Name       string `json:"name"`
+	Value      string `json:"value"`
+	TTLSeconds int    `json:"ttl_seconds"`
 }
 
 // RotatorConfig is the payload for the rotator.config subject: the full
@@ -114,9 +144,26 @@ type RotatorConfig struct {
 // reads its copy straight back instead of falling to the compiled-in defaults.
 const RotatorConfigStreamName = "TRIPBOT_ONSCREENS_ROTATOR"
 
+// GaugeShow is the payload for the gauge.show subject: how full the gas gauge
+// reads, from 0 (empty) to 1 (full), and an optional caption beside it. What a
+// full tank stands for is the publisher's business; the overlay only draws the
+// level it is told.
+type GaugeShow struct {
+	Envelope
+	Fraction float64 `json:"fraction"`
+	Label    string  `json:"label,omitempty"`
+}
+
+// StateflagShow is the payload for the stateflag.show subject: the state whose
+// flag to show, by full name ("Utah") or two-letter abbreviation.
+type StateflagShow struct {
+	Envelope
+	State string `json:"state"`
+}
+
 // Command is the payload for events that carry no data beyond the
-// envelope: every hide, plus gps.show (the server supplies its content and
-// duration). A single type rather than a swarm of identical empty structs —
+// envelope: every hide, plus gps.show and minimap.show (the server supplies
+// its content and duration). A single type rather than a swarm of identical empty structs —
 // the subject distinguishes them, and any event that grows a field
 // graduates to its own named type then (as timewarp.show did).
 type Command struct {
