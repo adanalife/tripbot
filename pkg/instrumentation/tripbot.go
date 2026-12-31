@@ -31,6 +31,7 @@ var (
 	)
 	tripbotEvents             = mustCounter("tripbot_events_total", "Total rows written to the events table, labeled by event and by service_platform. Every kind in the event taxonomy counts here — logins, logouts, follows, command runs, deploys, watchdog transitions, state crossings.")
 	announcements             = mustCounter("tripbot_announcements_total", "Total viewer-milestone shouts posted to chat, labeled by kind (follow|sub|gift|resub|raid|cheer) and by service_platform. Pairs with tripbot_events_total to cover the one leg of the EventSub path nothing else watches: a notice that persists its row but never lands a shout means outbound chat is wedged. A shout's only other trace is ordinary bot chat text, which no query can tell apart from any other line the bot says without matching on its wording.")
+	chatSends                 = mustCounter("tripbot_chat_sends_total", "Total outbound chat lines handed to the gateway, labeled by result (ok for a line the gateway took, skipped where the platform had nowhere to post it such as an offline Facebook broadcast, throttled for a line still rate-limited after its one retry, failed for any other refusal) and by service_platform. result=failed rising while result=ok stays flat means the bot has gone silent on that platform: viewers' commands run and nothing answers.")
 	chatSendsShed             = mustCounter("tripbot_chat_sends_shed_total", "Total outbound chat lines dropped unsent because the send queue was full, labeled by kind (background for the rotating chatter and follow thank-yous, reply for everything else) and by service_platform. Sends are paced to the platform's rate limit, so this rises when the bot has more to say than the platform lets it; background lines go first, and kind=reply above 0 means viewers' commands went unanswered.")
 	backgroundAudioSelections = mustCounter("tripbot_background_audio_selections_total", "Total background-audio bed switches, labeled by bed (radio|carhum) and platform — answers what the stream has been playing and how often it changes")
 	scoreboardWrites          = mustCounter("tripbot_scoreboard_writes_total", "Total successful scoreboard score writes, labeled by scoreboard")
@@ -84,6 +85,10 @@ var ChatWait = chatWaitHistogram{h: chatWait}
 // the OTel resource, so without it a dashboard cannot break the rate down by
 // encoder and a per-platform selector silently matches nothing.
 var Events = eventsCounter{counter: tripbotEvents}
+
+// ChatSends exposes the send-result counter. Record by calling
+// ChatSends.Inc(platform, result) once a send to the gateway has returned.
+var ChatSends = chatSendsCounter{counter: chatSends}
 
 // ChatSendsShed exposes the shed-send counter. Record by calling
 // ChatSendsShed.Inc(platform, kind) where a queued line is dropped.
@@ -249,6 +254,13 @@ type announcementsCounter struct{ counter metric.Int64Counter }
 func (a announcementsCounter) Inc(platform, kind string) {
 	a.counter.Add(context.Background(), 1,
 		metric.WithAttributes(attribute.String("kind", kind)), platformAttr(platform))
+}
+
+type chatSendsCounter struct{ counter metric.Int64Counter }
+
+func (c chatSendsCounter) Inc(platform, result string) {
+	c.counter.Add(context.Background(), 1,
+		metric.WithAttributes(attribute.String("result", result)), platformAttr(platform))
 }
 
 type chatSendsShedCounter struct{ counter metric.Int64Counter }

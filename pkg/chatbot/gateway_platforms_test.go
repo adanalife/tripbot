@@ -3,6 +3,8 @@ package chatbot
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -240,5 +242,25 @@ func TestGatewayChatGivesUpAfterOneRetry(t *testing.T) {
 
 	if calls != 2 {
 		t.Errorf("sends = %d, want 2", calls)
+	}
+}
+
+// The result label separates a line the platform refused from one it had
+// nowhere to put, and both from a line that posted, so an alert can read
+// "failing and nothing landing" without matching log text.
+func TestSendResultNamesHowASendEnded(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{nil, "ok"},
+		{gateway.ErrNoBroadcast, "skipped"},
+		{fmt.Errorf("send: %w", gateway.ErrUpstreamUnavailable), "skipped"},
+		{fmt.Errorf("send: %w", &gateway.RateLimitedError{RetryAfter: time.Second}), "throttled"},
+		{errors.New("401 from the gateway"), "failed"},
+	} {
+		if got := sendResult(tc.err); got != tc.want {
+			t.Errorf("sendResult(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }
