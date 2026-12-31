@@ -1,1 +1,0 @@
-`GET /admin/map/moments?hours=` serves the recent timewarps and guesses with the coordinates of the clip each belongs at (a warp where it landed, a guess at the clip guessed), so the console can pin them on its map.

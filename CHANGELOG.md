@@ -9,6 +9,37 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.37.0] — 2026-12-31
+
+### Chatbot
+
+- The bot thanks a viewer in chat for a gift, by name and amount ("Thank you for the $5.00 Super Chat, @viewer!"), on any platform it can post to. A viewer on the ignore list is not thanked. ([#1995](https://github.com/adanalife/tripbot/pull/1995))
+- A YouTube channel membership is announced like a Twitch sub: a new member is thanked and everyone gets a bonus mile, a member's milestone is thanked as a resub, and a gifted membership's recipient is recorded quietly. ([#1996](https://github.com/adanalife/tripbot/pull/1996))
+
+### Console / API
+
+- `GET /admin/map/moments?hours=` serves the recent timewarps and guesses with the coordinates of the clip each belongs at (a warp where it landed, a guess at the clip guessed), so the console can pin them on its map. ([#1991](https://github.com/adanalife/tripbot/pull/1991))
+- `GET /api/stats/lifetime` carries the road the footage covers: `corpus.miles` sums `videos.miles_driven` over the `corpus.miles_clips` clips that have one, and stays null while none does. ([#1992](https://github.com/adanalife/tripbot/pull/1992))
+- A viewer's gift (a TikTok gift, a YouTube Super Chat or Super Sticker) reaches the console's chat panel as a `tip` event on `chat.subscriber`, naming the gift and carrying the comment sent with it. The comment is shown only; it never runs as a command. ([#1997](https://github.com/adanalife/tripbot/pull/1997))
+
+### Fixes
+
+- A viewer who logged out (or was logged out at shutdown) in the same instant as a miles checkpoint or correction no longer loses up to one checkpoint interval of miles. ([#1988](https://github.com/adanalife/tripbot/pull/1988))
+- An ignore on a viewer whose name contains a slash can be lifted from the console; the delete used to answer 404. ([#1989](https://github.com/adanalife/tripbot/pull/1989))
+
+### Deploy / Infra
+
+- A platform with a playout compositor lists it after OBS in OBS_WEBSOCKET_ADDR, and tripbot's OBS client uses the first address that answers. Stage twitch carries it now; prod youtube picks it up at the next release. ([#1994](https://github.com/adanalife/tripbot/pull/1994))
+
+### CI / Tooling
+
+- Tests pin what a refused Playout handoff does to `!daytime` and `!jump`, `!secretinfo`'s reply, and the overlay asset handler's GPS image and 404s. ([#1987](https://github.com/adanalife/tripbot/pull/1987))
+- A generated page, pkg/contract/SUBJECTS.md, lists every NATS subject with its transport, stream and payload fields. ([#1993](https://github.com/adanalife/tripbot/pull/1993))
+
+### Misc
+
+- A change in the background audio on air now writes a `track_change` event: an operator switching bed, station or voicing; the audio watchdog standing the fallback album or the drone in for an unreachable radio and handing back; or the drone rescuing a fallback album with no tracks. Each row names the bed before and after, the cause, and the selection within the new bed. ([#1638](https://github.com/adanalife/tripbot/pull/1638))
+
 ## [v6.36.0] — 2026-12-30
 
 ### Console / API

@@ -1,1 +1,0 @@
-A YouTube channel membership is announced like a Twitch sub: a new member is thanked and everyone gets a bonus mile, a member's milestone is thanked as a resub, and a gifted membership's recipient is recorded quietly.

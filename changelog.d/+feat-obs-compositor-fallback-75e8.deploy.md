@@ -1,1 +1,0 @@
-A platform with a playout compositor lists it after OBS in OBS_WEBSOCKET_ADDR, and tripbot's OBS client uses the first address that answers. Stage twitch carries it now; prod youtube picks it up at the next release.
