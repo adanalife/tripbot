@@ -1,1 +1,0 @@
-A new-here switch for a traffic spike: with `emergency.new_here` on, the overlay's left corner shows a one-line explainer about half the time and the bot posts the explainer with the Discord link in chat every five minutes.
