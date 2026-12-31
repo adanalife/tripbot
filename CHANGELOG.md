@@ -9,6 +9,20 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.38.0] — 2026-12-31
+
+### Chatbot
+
+- Outbound chat lines are counted by how they ended (`tripbot_chat_sends_total`, by `result`: ok, skipped, throttled, failed), so a bot that has gone silent on one platform can be alerted on. ([#1998](https://github.com/adanalife/tripbot/pull/1998))
+
+### Onscreens
+
+- A new-here switch for a traffic spike: with `emergency.new_here` on, the overlay's left corner shows a one-line explainer about half the time and the bot posts the explainer with the Discord link in chat every five minutes. ([#1976](https://github.com/adanalife/tripbot/pull/1976))
+
+### CI / Tooling
+
+- Tests pin the overlay client's location, rotator-variable and rotator-copy publishes, and the server handlers that receive them. ([#1999](https://github.com/adanalife/tripbot/pull/1999))
+
 ## [v6.37.0] — 2026-12-31
 
 ### Chatbot
