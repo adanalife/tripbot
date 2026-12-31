@@ -9,6 +9,12 @@ Unreleased changes live as fragment files in [`changelog.d/`](changelog.d/) and 
 
 <!-- towncrier release notes start -->
 
+## [v6.39.0] — 2026-12-31
+
+### Onscreens
+
+- The HUD page draws the grey boxes behind the bottom corner text, so a stream built from that page alone covers the dashcam's own GPS line and clock. ([#2003](https://github.com/adanalife/tripbot/pull/2003))
+
 ## [v6.38.1] — 2026-12-31
 
 ### Fixes
