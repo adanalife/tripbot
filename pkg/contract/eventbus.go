@@ -177,6 +177,7 @@ var (
 		{"months", intType(), false},
 		{"streak", intType(), false},
 		{"gift_count", intType(), false},
+		{"gift_name", strType(), false},
 		{"is_anonymous", boolType(), false},
 		{"message", strType(), false},
 		{"followers", intType(), false},

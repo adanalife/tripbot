@@ -197,6 +197,7 @@ func (p *gatewayChatPoller) route(ctx context.Context, m gateway.InboundChatMess
 			Name:   m.Gift.Name,
 			Count:  m.Gift.Count,
 			Value:  m.Gift.Value(),
+			Text:   m.Text,
 		})
 	default:
 		slog.WarnContext(ctx, "unhandled gateway inbound kind; ignoring",

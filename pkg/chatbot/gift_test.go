@@ -2,8 +2,11 @@ package chatbot
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/adanalife/tripbot/pkg/eventbus"
 )
 
 // The ladder must resolve every value, including one below the lowest rung —
@@ -79,5 +82,41 @@ func TestHandleGatewayGift_ThanksTheGifterUnlessIgnored(t *testing.T) {
 	}
 	if !slices.Equal(chat.Says, want) {
 		t.Fatalf("says = %q, want %q", chat.Says, want)
+	}
+}
+
+// Every gift reaches the console as a "tip" event carrying what it was and the
+// comment that came with it. An ignored viewer's gift is still listed, without
+// their words.
+func TestHandleGatewayGift_PublishesATipToTheConsole(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	app.Ignores = ignoreFunc(func(_, username string) bool { return username == "muted" })
+	rec := &recordingNATS{}
+	saved := eventbus.Default
+	eventbus.SetPublisher(rec)
+	t.Cleanup(func() { eventbus.Default = saved })
+	ctx := context.Background()
+
+	app.HandleGatewayGift(ctx, IncomingGift{User: "viewer", Name: "$5.00 Super Chat", Count: 1, Text: "!skip this is great"})
+	app.HandleGatewayGift(ctx, IncomingGift{User: "muted", Name: "Rose", Count: 3, Text: "rude words"})
+
+	var got []eventbus.SubscriberEvent
+	for _, p := range rec.Publishes {
+		if p.Subject != eventbus.SubscriberEventSubject(testConf.Environment) {
+			continue
+		}
+		var ev eventbus.SubscriberEvent
+		if err := json.Unmarshal(p.Payload, &ev); err != nil {
+			t.Fatalf("bad payload: %v", err)
+		}
+		ev.EmittedAt = ""
+		got = append(got, ev)
+	}
+	want := []eventbus.SubscriberEvent{
+		{Platform: app.platform(), Kind: "tip", Username: "viewer", GiftName: "$5.00 Super Chat", GiftCount: 1, Message: "!skip this is great"},
+		{Platform: app.platform(), Kind: "tip", Username: "muted", GiftName: "Rose", GiftCount: 3},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tips = %+v, want %+v", got, want)
 	}
 }

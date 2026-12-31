@@ -136,6 +136,9 @@
           "gift_count": {
             "type": "integer"
           },
+          "gift_name": {
+            "type": "string"
+          },
           "is_anonymous": {
             "type": "boolean"
           },

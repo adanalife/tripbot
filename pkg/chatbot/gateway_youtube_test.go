@@ -94,7 +94,7 @@ func TestGatewayChatPollerRoutesByKind(t *testing.T) {
 				Emotes:      []gateway.Emote{{ID: "25", Start: 0, End: 4}},
 				Reply:       &gateway.InboundReply{ParentMessageID: "m0", ParentAuthor: "Z", ParentAuthorID: "9", ParentText: "hi"},
 				MessageType: "user_intro", Color: "#1E90FF"},
-			{Author: "B", AuthorID: "2", Kind: gateway.KindGift,
+			{Author: "B", AuthorID: "2", Kind: gateway.KindGift, Text: "love the drive",
 				Gift: &gateway.Gift{ID: "5655", Name: "Rose", Count: 3, Diamonds: 1}},
 			{Author: "C", AuthorID: "3", Kind: gateway.KindGift}, // malformed: no payload
 			{Author: "D", AuthorID: "4", Kind: "like"},           // unknown kind
@@ -143,7 +143,7 @@ func TestGatewayChatPollerRoutesByKind(t *testing.T) {
 	if len(gifts) != 1 {
 		t.Fatalf("gifts handled = %+v, want only the one with a payload", gifts)
 	}
-	want := IncomingGift{User: "B", UserID: "2", Name: "Rose", Count: 3, Value: 3}
+	want := IncomingGift{User: "B", UserID: "2", Name: "Rose", Count: 3, Value: 3, Text: "love the drive"}
 	if gifts[0] != want {
 		t.Errorf("gift = %+v, want %+v", gifts[0], want)
 	}
