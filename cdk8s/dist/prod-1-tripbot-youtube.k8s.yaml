@@ -15,7 +15,7 @@ data:
   GOOGLE_APPS_PROJECT_ID: tripbot-prod
   NATS_URL: nats://nats.prod-1-platform.svc.cluster.local:4222
   OBS_SERVER_HOST: obs-youtube:8080
-  OBS_WEBSOCKET_ADDR: obs-youtube:4455
+  OBS_WEBSOCKET_ADDR: obs-youtube:4455,compositor-youtube:4455
   ONSCREENS_SERVER_HOST: onscreens-youtube:8080
   OTEL_EXPORTER_OTLP_ENDPOINT: http://k8s-monitoring-alloy-receiver.monitoring.svc:4318
   OTEL_RESOURCE_ATTRIBUTES: deployment.environment=prod-1,service.namespace=tripbot,service.platform=youtube
@@ -67,7 +67,7 @@ spec:
   template:
     metadata:
       annotations:
-        adanalife.dev/config-hash: aa460a5746
+        adanalife.dev/config-hash: 4d042d7e09
       labels:
         app: tripbot-youtube
     spec:
@@ -93,7 +93,7 @@ spec:
                 optional: true
             - secretRef:
                 name: tripbot-youtube-creds
-          image: adanalife/tripbot:6.36.0
+          image: adanalife/tripbot:6.37.0
           imagePullPolicy: IfNotPresent
           livenessProbe:
             httpGet:
@@ -144,7 +144,7 @@ spec:
                 name: tripbot-youtube-config
             - secretRef:
                 name: tripbot-database-creds
-          image: adanalife/tripbot-migrate:6.36.0
+          image: adanalife/tripbot-migrate:6.37.0
           imagePullPolicy: IfNotPresent
           name: migrate
           resources:
@@ -198,7 +198,7 @@ spec:
       containers:
         - args:
             - manifest
-            - adanalife/tripbot:6.36.0
+            - adanalife/tripbot:6.37.0
           image: gcr.io/go-containerregistry/crane:v0.21.7
           name: image-gate
           resources:

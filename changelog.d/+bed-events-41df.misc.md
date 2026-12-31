@@ -1,1 +1,0 @@
-A change in the background audio on air now writes a `track_change` event: an operator switching bed, station or voicing; the audio watchdog standing the fallback album or the drone in for an unreachable radio and handing back; or the drone rescuing a fallback album with no tracks. Each row names the bed before and after, the cause, and the selection within the new bed.

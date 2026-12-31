@@ -1,1 +1,0 @@
-A viewer's gift (a TikTok gift, a YouTube Super Chat or Super Sticker) reaches the console's chat panel as a `tip` event on `chat.subscriber`, naming the gift and carrying the comment sent with it. The comment is shown only; it never runs as a command.
