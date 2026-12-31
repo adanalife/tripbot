@@ -25,6 +25,16 @@ var onscreenTmpl = template.Must(template.ParseFS(onscreenTemplates, "templates/
 //go:embed assets/GPS.png
 var gpsPNG []byte
 
+// The grey corner boxes behind the bottom rotators, which cover the dashcam's
+// burned-in GPS line and clock. Opaque crops of twitch-overlay-{left,right}.png
+// in the adanalife/obs repo, whose scene draws the same boxes under this page.
+var (
+	//go:embed assets/corner-left.png
+	cornerLeftPNG []byte
+	//go:embed assets/corner-right.png
+	cornerRightPNG []byte
+)
+
 // onscreenStyle controls how a single onscreen renders in its OBS browser source.
 // Keep these in sync with the dimensions / fonts that the previous text_ft2_source
 // and image_source entries in the OBS scene config (config/Tripbot.json.tmpl in
@@ -81,6 +91,7 @@ type panel struct {
 // the full-canvas timewarp layer.
 type onscreenPage struct {
 	Title    string
+	Corners  bool    // the grey boxes in the bottom corners, under every panel
 	Panels   []panel // bottom-most first
 	Timewarp bool
 }
@@ -110,7 +121,7 @@ var hudLayout = []panel{
 // alone.
 func pageFor(name string) (onscreenPage, bool) {
 	if name == hudPage {
-		page := onscreenPage{Title: name, Timewarp: true}
+		page := onscreenPage{Title: name, Corners: true, Timewarp: true}
 		for _, p := range hudLayout {
 			p.onscreenStyle, _ = styleFor(p.Name)
 			page.Panels = append(page.Panels, p)
@@ -278,6 +289,16 @@ func (s *Server) onscreensAssetHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if _, err := w.Write(gpsPNG); err != nil {
 			slog.ErrorContext(r.Context(), "writing gps image", "err", err)
+		}
+	case "corner-left", "corner-right":
+		png := cornerLeftPNG
+		if mux.Vars(r)["name"] == "corner-right" {
+			png = cornerRightPNG
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "no-store")
+		if _, err := w.Write(png); err != nil {
+			slog.ErrorContext(r.Context(), "writing corner box image", "err", err)
 		}
 	case SlugMinimap:
 		w.Header().Set("Content-Type", "image/svg+xml")
