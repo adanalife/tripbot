@@ -281,6 +281,12 @@ func (a *App) buildRegistry() []Command {
 			RequiresSubscriber: true,
 		},
 		{
+			Trigger: "!passport",
+			Help:    "How many states you've collected a stamp for",
+			Aliases: []string{"!stamps"},
+			Handler: a.passportCmd,
+		},
+		{
 			Trigger:       "!givemiles",
 			Help:          "Grant a viewer miles: !givemiles @user <miles>",
 			Handler:       a.giveMilesCmd,
