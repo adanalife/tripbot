@@ -2,8 +2,13 @@ package chatbot
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/adanalife/tripbot/pkg/eventbus"
 )
 
 // The ladder must resolve every value, including one below the lowest rung —
@@ -79,5 +84,76 @@ func TestHandleGatewayGift_ThanksTheGifterUnlessIgnored(t *testing.T) {
 	}
 	if !slices.Equal(chat.Says, want) {
 		t.Fatalf("says = %q, want %q", chat.Says, want)
+	}
+}
+
+// Every gift reaches the console as a "tip" event carrying what it was and the
+// comment that came with it. An ignored viewer's gift is still listed, without
+// their words.
+func TestHandleGatewayGift_PublishesATipToTheConsole(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	app.Ignores = ignoreFunc(func(_, username string) bool { return username == "muted" })
+	rec := &recordingNATS{}
+	saved := eventbus.Default
+	eventbus.SetPublisher(rec)
+	t.Cleanup(func() { eventbus.Default = saved })
+	ctx := context.Background()
+
+	app.HandleGatewayGift(ctx, IncomingGift{User: "viewer", Name: "$5.00 Super Chat", Count: 1, Text: "!skip this is great"})
+	app.HandleGatewayGift(ctx, IncomingGift{User: "muted", Name: "Rose", Count: 3, Text: "rude words"})
+
+	var got []eventbus.SubscriberEvent
+	for _, p := range rec.Publishes {
+		if p.Subject != eventbus.SubscriberEventSubject(testConf.Environment) {
+			continue
+		}
+		var ev eventbus.SubscriberEvent
+		if err := json.Unmarshal(p.Payload, &ev); err != nil {
+			t.Fatalf("bad payload: %v", err)
+		}
+		ev.EmittedAt = ""
+		got = append(got, ev)
+	}
+	want := []eventbus.SubscriberEvent{
+		{Platform: app.platform(), Kind: "tip", Username: "viewer", GiftName: "$5.00 Super Chat", GiftCount: 1, Message: "!skip this is great"},
+		{Platform: app.platform(), Kind: "tip", Username: "muted", GiftName: "Rose", GiftCount: 3},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tips = %+v, want %+v", got, want)
+	}
+}
+
+// The tip names the effect the gift set off, and says nothing when the gift
+// moved nothing: here the second lands while the first's warp is still playing.
+func TestHandleGatewayGift_TipNamesTheEffectItFired(t *testing.T) {
+	app, _, _ := subAnnounceApp(t)
+	app.Flags = &recordingFlags{Set: map[string]bool{giftFlagKey: true}}
+	enablePlayback(t)
+	prev := lastGiftEffectTime
+	lastGiftEffectTime = time.Time{}
+	t.Cleanup(func() { lastGiftEffectTime = prev })
+	rec := &recordingNATS{}
+	saved := eventbus.Default
+	eventbus.SetPublisher(rec)
+	t.Cleanup(func() { eventbus.Default = saved })
+	ctx := context.Background()
+
+	app.HandleGatewayGift(ctx, IncomingGift{User: "first", Name: "Rose", Count: 1, Value: 1})
+	app.HandleGatewayGift(ctx, IncomingGift{User: "second", Name: "Rose", Count: 1, Value: 1})
+
+	effects := map[string]string{}
+	for _, p := range rec.Publishes {
+		if p.Subject != eventbus.SubscriberEventSubject(testConf.Environment) {
+			continue
+		}
+		var ev eventbus.SubscriberEvent
+		if err := json.Unmarshal(p.Payload, &ev); err != nil {
+			t.Fatalf("bad payload: %v", err)
+		}
+		effects[ev.Username] = ev.Effect
+	}
+	want := map[string]string{"first": "timewarp", "second": ""}
+	if !maps.Equal(effects, want) {
+		t.Fatalf("effects = %v, want %v", effects, want)
 	}
 }

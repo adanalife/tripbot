@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/adanalife/tripbot/pkg/eventbus"
 	"github.com/adanalife/tripbot/pkg/events"
 	"github.com/adanalife/tripbot/pkg/feature"
 )
@@ -17,12 +18,16 @@ import (
 // diamonds × count). It is the routing key rather than Name because platforms
 // rename and retire gifts, and a value ladder keeps working when they do; Name
 // is carried for logs and on-screen copy.
+//
+// Text is the comment the viewer attached (a Super Chat's message); it is
+// shown, never run as a command.
 type IncomingGift struct {
 	User   string
 	UserID string
 	Name   string
 	Count  int
 	Value  int
+	Text   string
 }
 
 // giftFlagKey gates gift-triggered effects. Off until the flag exists and is
@@ -108,13 +113,28 @@ func giftThanks(gift IncomingGift) string {
 // observe-only, so there the effect itself is the acknowledgement — the
 // gifter's name rides the warp overlay where the whole audience sees it. A
 // viewer on the ignore list is not thanked, so the bot never says their name.
+//
+// Every gift also reaches the console's chat panel as a "tip" event, with the
+// comment that came with it. That is the comment's only route: a paid message
+// can arrive long after it was written, so it never enters the command path.
+// An ignored viewer's gift is listed without their words. The event names the
+// effect the gift set off, so "did it fire?" has an answer outside the pod log.
 func (a *App) HandleGatewayGift(ctx context.Context, gift IncomingGift) {
 	slog.InfoContext(ctx, "received gift", "username", gift.User, "gift", gift.Name,
 		"count", gift.Count, "value", gift.Value, "platform", a.platform())
 
+	tip := eventbus.SubscriberEvent{
+		Platform:  a.platform(),
+		Kind:      "tip",
+		Username:  gift.User,
+		GiftName:  gift.Name,
+		GiftCount: gift.Count,
+	}
 	if a.Ignores == nil || !a.Ignores.Ignored(gift.UserID, gift.User) {
 		a.Chat.Say(giftThanks(gift))
+		tip.Message = gift.Text
 	}
+	defer func() { eventbus.EmitSubscriberEvent(ctx, a.Cfg.Environment, tip) }()
 
 	if !a.Flags.Bool(ctx, giftFlagKey, feature.EvalContext{
 		Username: gift.User,
@@ -146,4 +166,5 @@ func (a *App) HandleGatewayGift(ctx context.Context, gift IncomingGift) {
 	}
 
 	lastGiftEffectTime = time.Now()
+	tip.Effect = string(effect)
 }
