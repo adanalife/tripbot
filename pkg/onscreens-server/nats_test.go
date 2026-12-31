@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	rot "github.com/adanalife/tripbot/pkg/rotator"
 	"github.com/nats-io/nats.go"
 )
 
@@ -262,5 +263,86 @@ func TestHandleMiddleShow_StaleTimerKeepsNewerMessage(t *testing.T) {
 	expire(s.middleExpiry)
 	if s.MiddleText.IsShowing() {
 		t.Error("the current timer did not hide the message")
+	}
+}
+
+// A location update feeds the rotators' $variables; the handler is the only
+// path the clip's data takes into the store.
+func TestHandleLocationUpdate_FeedsTheRotatorVariables(t *testing.T) {
+	s := newTestServer(t)
+	t.Cleanup(func() { liveLocation.set(nil, time.Time{}) })
+
+	s.handleLocationUpdate(&nats.Msg{
+		Subject: "tripbot.test.onscreens.location.update.twitch",
+		Data:    []byte(`{"emitted_at":"2026-05-28T16:00:00Z","location":"Moab","state":"Utah","date":"May 13, 2018","weather":"Clear, 72°F","sunset":"8:21 PM","lat":38.57,"lng":-109.55}`),
+	})
+
+	got := rotatorVars(time.Now())
+	for name, want := range map[string]string{"location": "Moab", "state": "Utah", "date": "May 13, 2018", "weather": "Clear, 72°F", "sunset": "8:21 PM"} {
+		if got[name] != want {
+			t.Errorf("$%s = %q, want %q", name, got[name], want)
+		}
+	}
+}
+
+// A body that does not decode is dropped whole: the last good clip data stays
+// on screen and is not blanked by a half-read update.
+func TestHandleLocationUpdate_MalformedBodyKeepsTheLastData(t *testing.T) {
+	s := newTestServer(t)
+	t.Cleanup(func() { liveLocation.set(nil, time.Time{}) })
+	liveLocation.set(rot.Vars{"state": "Utah"}, time.Now())
+
+	s.handleLocationUpdate(&nats.Msg{Subject: "tripbot.test.onscreens.location.update.twitch", Data: []byte(`{"state":`)})
+
+	if got := rotatorVars(time.Now())["state"]; got != "Utah" {
+		t.Errorf("$state = %q after a malformed update, want Utah kept", got)
+	}
+}
+
+// A named value holds for the ttl its producer sent, in seconds.
+func TestHandleRotatorVar_HoldsTheValueForItsTTL(t *testing.T) {
+	s := newTestServer(t)
+	t.Cleanup(func() { liveVars.set("miles_leader", "", 0, time.Now()) })
+
+	s.handleRotatorVar(&nats.Msg{
+		Subject: "tripbot.test.onscreens.rotator.var.twitch",
+		Data:    []byte(`{"name":"miles_leader","value":"dana","ttl_seconds":900}`),
+	})
+
+	now := time.Now()
+	if got := rotatorVars(now.Add(14 * time.Minute))["miles_leader"]; got != "dana" {
+		t.Errorf("inside the ttl: $miles_leader = %q, want dana", got)
+	}
+	if got, ok := rotatorVars(now.Add(16 * time.Minute))["miles_leader"]; ok {
+		t.Errorf("past the ttl: $miles_leader = %q, want it gone", got)
+	}
+}
+
+// A malformed body or a value with no name changes nothing already held.
+func TestHandleRotatorVar_DropsMalformedAndNameless(t *testing.T) {
+	s := newTestServer(t)
+	now := time.Now()
+	t.Cleanup(func() { liveVars.set("miles_leader", "", 0, now) })
+	liveVars.set("miles_leader", "dana", 15*time.Minute, now)
+
+	for _, body := range []string{`{"name":`, `{"value":"kate","ttl_seconds":900}`} {
+		s.handleRotatorVar(&nats.Msg{Subject: "tripbot.test.onscreens.rotator.var.twitch", Data: []byte(body)})
+	}
+
+	if got := rotatorVars(now); len(got) != 1 || got["miles_leader"] != "dana" {
+		t.Errorf("vars = %v, want only miles_leader=dana", got)
+	}
+}
+
+// !weather puts the overlay up for one turn from now, outside its schedule.
+func TestHandleWeatherShow_OpensTheOverlayForOneTurn(t *testing.T) {
+	s := newTestServer(t)
+	before := time.Now()
+
+	s.handleWeatherShow(emptyMsg("tripbot.test.onscreens.weather.show.twitch"))
+
+	until := time.Unix(0, s.weatherUntil.Load())
+	if until.Before(before.Add(weatherShowFor)) || until.After(time.Now().Add(weatherShowFor)) {
+		t.Errorf("weather shown until %s, want one turn (%s) from now", until, weatherShowFor)
 	}
 }
