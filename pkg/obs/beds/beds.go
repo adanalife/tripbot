@@ -209,7 +209,35 @@ type Store struct {
 	// albums caches the library read, guarded by its own lock: the listings are
 	// taken while s.mu is already held (see loadFallbackLocked).
 	albums albumCache
+
+	// onTransition hears each change of the bed on air; aired is the last one
+	// it was told about (or the one Detect booted on), which is what lets a
+	// re-applied identical switch stay quiet.
+	onTransition func(context.Context, Transition)
+	aired        Transition
 }
+
+// Transition is a change in the bed on air: an operator's switch, the audio
+// watchdog standing a fallback in for the radio or handing back to it, or the
+// drone rescuing a fallback album with nothing to play.
+//
+// Station and Voicing are the selection within To, and only the one To uses is
+// set. A fallback plays a fixed bed with no selection of its own, so a
+// transition onto one carries neither.
+type Transition struct {
+	From, To Bed
+	Cause    string
+	Station  string
+	Voicing  string
+}
+
+// The causes a Transition names.
+const (
+	CauseSwitch    = "switch"    // the operator picked a bed, station or voicing
+	CauseFallback  = "fallback"  // the watchdog stood a bed in for an unreachable radio
+	CauseRecovered = "recovered" // the radio came back and the watchdog handed back to it
+	CauseRescue    = "rescue"    // a fallback album with no tracks fell back to the drone
+)
 
 // albumCache holds the last library read and the index file it came from, so
 // the repeated listings — the console's per-platform polls, a lookup per chat
@@ -262,7 +290,7 @@ func NewStore(o OBS, bed Bed, musicDir, platform string) *Store {
 	if !Valid(bed) {
 		bed = CarHum
 	}
-	return &Store{
+	s := &Store{
 		obs:      o,
 		bed:      bed,
 		musicDir: musicDir,
@@ -271,6 +299,8 @@ func NewStore(o OBS, bed Bed, musicDir, platform string) *Store {
 		voicing:  DefaultVoicing,
 		np:       newNowPlaying(),
 	}
+	s.aired = s.airedLocked()
+	return s
 }
 
 // WithIndex lists the albums from a track index file instead of walking the
@@ -314,6 +344,45 @@ func (s *Store) rememberStation(ctx context.Context) {
 	s.mu.Lock()
 	s.savedStation = station
 	s.mu.Unlock()
+}
+
+// OnTransition has fn called after each change of the bed on air, outside the
+// store's lock. The bed Detect boots on is the starting point rather than a
+// transition, and a switch that lands on what is already playing calls nothing.
+func (s *Store) OnTransition(fn func(context.Context, Transition)) *Store {
+	s.onTransition = fn
+	return s
+}
+
+// airedLocked is what is on air now, as a Transition's To half. Caller holds
+// s.mu.
+func (s *Store) airedLocked() Transition {
+	t := Transition{To: s.playingLocked()}
+	if s.fallback != "" {
+		return t
+	}
+	switch t.To {
+	case Radio:
+		t.Station = s.station
+	case CarHum:
+		t.Voicing = s.voicing
+	}
+	return t
+}
+
+// notify tells onTransition what changed on air, if anything did.
+func (s *Store) notify(ctx context.Context, cause string) {
+	s.mu.Lock()
+	now := s.airedLocked()
+	t := now
+	t.From, t.Cause = s.aired.To, cause
+	changed := now != s.aired
+	s.aired = now
+	fn := s.onTransition
+	s.mu.Unlock()
+	if changed && fn != nil {
+		fn(ctx, t)
+	}
 }
 
 // Current reports the selected bed; the track is always "", since only the
@@ -446,6 +515,8 @@ func (s *Store) Detect(ctx context.Context) {
 		s.fallback = ""
 	}
 	station, fallback := s.station, s.fallback
+	// What OBS booted on is where transitions start from, not one of them.
+	s.aired = s.airedLocked()
 	s.mu.Unlock()
 	s.record()
 	if reported != "" {
@@ -559,6 +630,7 @@ func (s *Store) setNow(ctx context.Context, bed Bed) error {
 	// Counted here rather than at the callers so a console switch and a chat
 	// switch land on the same counter — they are the same switch.
 	instrumentation.BackgroundAudioSelections.Inc(s.platform, string(bed))
+	s.notify(ctx, CauseSwitch)
 	slog.InfoContext(ctx, "background audio: bed switched", "bed", bed, "track", target)
 	return nil
 }
@@ -774,6 +846,7 @@ func (s *Store) rescueEmptyAlbum(ctx context.Context) error {
 	s.lastStart = time.Now()
 	s.mu.Unlock()
 	s.record()
+	s.notify(ctx, CauseRescue)
 	slog.ErrorContext(ctx, "background audio: fallback album has no tracks, falling back to the car hum")
 	return nil
 }
@@ -822,6 +895,7 @@ func (s *Store) SwapToFallback(ctx context.Context) error {
 	s.lastStart = time.Now()
 	s.mu.Unlock()
 	s.record()
+	s.notify(ctx, CauseFallback)
 	slog.InfoContext(ctx, "background audio: swapped to the fallback bed", "file", file)
 	return nil
 }
@@ -837,6 +911,7 @@ func (s *Store) SwapToRadio(ctx context.Context) error {
 	s.mu.Lock()
 	s.fallback = ""
 	s.mu.Unlock()
+	s.notify(ctx, CauseRecovered)
 	return nil
 }
 

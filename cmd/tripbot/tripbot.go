@@ -944,7 +944,8 @@ func (t *Tripbot) startBackgroundAudio(ctx context.Context) {
 		WithIndex(beds.MusicIndexFile).
 		WithStation(saved, func(ctx context.Context, station string) error {
 			return prefs.SaveStation(ctx, t.cfg.Platform, station)
-		})
+		}).
+		OnTransition(t.trackChangeHook())
 	t.srv.SetBeds(t.beds) // the console's /api/audio reads + switches through it
 	t.app.Beds = t.beds   // and !audio, so chat and console report the same bed
 }

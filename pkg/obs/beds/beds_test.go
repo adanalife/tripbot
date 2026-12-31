@@ -1189,3 +1189,52 @@ func TestApplyNow_LandsTheWaitingSwitchOnce(t *testing.T) {
 		t.Error("the switch still reads as pending after landing")
 	}
 }
+
+func TestOnTransition_NamesEachChangeOnAir(t *testing.T) {
+	ctx := context.Background()
+	o := &fakeOBS{}
+	var got []Transition
+	s := NewStore(o, Radio, shareDir(t, 3), "twitch").
+		OnTransition(func(_ context.Context, tr Transition) { got = append(got, tr) })
+
+	steps := []func() error{
+		func() error { return s.Set(ctx, CarHum) },
+		func() error { return s.Set(ctx, CarHum) }, // already on air: no transition
+		func() error { return s.SetVoicing(ctx, "highway") },
+		func() error { return s.Set(ctx, Radio) },
+		func() error { return s.SwapToFallback(ctx) },
+		func() error { return s.SwapToRadio(ctx) },
+	}
+	for i, step := range steps {
+		if err := step(); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+
+	want := []Transition{
+		{From: Radio, To: CarHum, Cause: CauseSwitch, Voicing: DefaultVoicing},
+		{From: CarHum, To: CarHum, Cause: CauseSwitch, Voicing: "highway"},
+		{From: CarHum, To: Radio, Cause: CauseSwitch, Station: DefaultStation()},
+		// A fallback carries no selection: it plays the whole share.
+		{From: Radio, To: Album, Cause: CauseFallback},
+		{From: Album, To: Radio, Cause: CauseRecovered, Station: DefaultStation()},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("transitions:\n got %+v\nwant %+v", got, want)
+	}
+
+	// The bed OBS boots on is the starting point, not a change.
+	got = nil
+	o.settings = map[string]any{"is_local_file": true, "local_file": FallbackFile}
+	s.Detect(ctx)
+	if len(got) != 0 {
+		t.Errorf("Detect reported %+v", got)
+	}
+	// And the next change starts from it.
+	if err := s.SwapToRadio(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := (Transition{From: CarHum, To: Radio, Cause: CauseRecovered, Station: DefaultStation()}); len(got) != 1 || got[0] != want {
+		t.Errorf("after Detect: got %+v, want %+v", got, want)
+	}
+}
